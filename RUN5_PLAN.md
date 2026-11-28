@@ -6,20 +6,40 @@
 
 ## המצב
 
-- **המודל באפליקציה:** `tune3`, בחבילה 4.
-- **המועמד הבא:** `tune14`.
-  - בחיפושים שנשפטו (451) הוא מעל הרעש מול `tune3`: טובה ראשונה 255 מול 230, והמקור ראשון 118 מול 98.
-  - בשאלות שנשמרו בצד: 1,062 מול 884 ראשונות מ־3,000.
+- **המודל באפליקציה:** `tune14`, בחבילה 5, מ־28.11
+  ([`semantic-5-v3-20261012193827`](https://github.com/efrul/Pardes/releases/tag/semantic-5-v3-20261012193827), סעיף 1).
+  - בחיפושים שנשפטו (451), כמו שהאפליקציה מדרגת, הוא מעל הרעש מול `tune3` של חבילה 4: טובה ראשונה 262 מול 230, והמקור
+    ראשון 121 מול 98.
   - במבחנים הקטנים של חיפושים אמיתיים הוא בתוך הרעש: eval-real, המשוב, והשופט החיצוני
     ([`eval-pool/results-outside-judged.md`](eval-pool/results-outside-judged.md)). בשום מבחן הוא לא יורד
-    ([`eval-pool/results-collection.md`](eval-pool/results-collection.md)).
+    ([`eval-pool/results-collection.md`](eval-pool/results-collection.md), חבילה 5).
 - **מורה 4** שוחרר: [`tuned-634aeea`](https://github.com/efrul/pardes-semantic/releases/tag/tuned-634aeea).
+- **BEREL** מתאמן ב־Kaggle מ־28.11 ב־22:16 UTC (`berel1`, סעיף 2). החשבון מריץ ריצת GPU אחת בכל פעם: הוא חיכה בתור
+  עד שההטמעה של חבילה 5 הסתיימה.
 - **TPU:** בדיקה 9 עברה ב־27.11. שבב אחד מאמן את התלמיד מהר בהרבה משני ה־T4 (סעיף 3, ‏[`tpu_probe.py`](tpu_probe.py)).
-  כמעט כל 20 השעות של ה־TPU פנויות.
+  - האימון על TPU כתוב ונבדק במעבד דרך XLA, בענף (סעיף 3).
+  - המתכון של `tune14` מחכה בתור של ה־TPU (`tpu14`) מ־28.11.
+  - כמעט כל 20 השעות של ה־TPU פנויות.
 - **המפתח של Kaggle** מוזרק בסביבת הענן. שם החשבון נמצא במשתנה הסביבה `KAGGLE_USERNAME`, ואין להדפיס אותו או לכתוב
   אותו בשום קובץ (`CLAUDE.md`).
 
 ## 1. חבילה 5 על `tune14` (כ־5 שעות GPU)
+
+**נעשה ב־28.11, ושוחררה:**
+[`semantic-5-v3-20261012193827`](https://github.com/efrul/Pardes/releases/tag/semantic-5-v3-20261012193827). כל הבדיקות
+עברו, וכלל 2 מתקיים על החבילה ([`eval-pool/results-collection.md`](eval-pool/results-collection.md), חבילה 5;
+[`BENCHMARK.md`](BENCHMARK.md), סעיף 9). המשתמש אישר לסשן להריץ את `semantic-release.yml` בעצמו, והוא רץ מ־`main` בארבע
+דקות. אחריו רץ גם האתר (Android site).
+
+- **ההטמעה:** 280 דקות. **int8:** מטריצה אחת ב־fp32, מינימום 0.993. **האינדקס:** 77 דקות. **החבילה:** 1.90GB.
+- **מה שלא היה במאגר והושלם:**
+  - [`check_index_queries.py`](check_index_queries.py) כותב את 455 השאילתות של `IndexCheck.kt`.
+  - [`eval-pool/measure_extra.py`](eval-pool/measure_extra.py) מודד את הציטוטים.
+  - `IndexCheck.kt` מתקמפל לתוך ה־harness של `search-order/build.sh` בפקודה אחת נוספת (`K2JVMCompiler` עם ה־classpath
+    שלו).
+- **ירידה אחת שנמדדה,** לא בכלל: המקור במבחן הישן, 0.627 מול 0.653.
+
+הצעדים כפי שתוכננו:
 
 1. **ההטמעה:** בחבילה 4 היא לקחה 277 דקות על T4.
 
@@ -40,7 +60,8 @@
    - **הכלל:** כלל 2 של [`RUN4_PLAN.md`](RUN4_PLAN.md), סעיף 6, מתקיים גם על החבילה עצמה.
 4. **החבילה:** `package_pack.py --pack 5`, ואחריו `--verify`.
    - מעלים אותה כ־dataset פרטי.
-   - המשתמש מריץ את `semantic-release.yml` בפרדס. לסשן בענן אין הרשאה ליצור גרסאות.
+   - מריצים את `semantic-release.yml` בפרדס: `gh api -X POST repos/efrul/Pardes/actions/workflows/semantic-release.yml/dispatches
+     -f ref=main -f inputs[dataset]=pardes-semantic-pack-5`.
 
 ## 2. BEREL: שני מודלים יחד (כ־5 שעות GPU, והשאר במעבד)
 

@@ -265,6 +265,31 @@ student 1's index found 0.657 (section 7; 0.744 and student 2's 0.767 for the 39
 7's misses were mostly short lines and headings, which pack 3 took out of the index by merging them into the next line.
 Pack 3 was not measured this way.
 
+## 9. The whole library with tune14: pack 5 (2026-11-28)
+
+`tune14` (`tuned@41d86a7/pardes-clean-1`: `tune3`'s recipe with the private collection's pairs, Mikropedia Talmudit's
+statements and their hard negatives, [`eval-pool/results-collection.md`](eval-pool/results-collection.md)) over pack 3's
+lines, 4,817,891 lines.
+
+- `push embed --chosen tuned --from tune=tune14 --short-merge 8 --strip-number`: 280 min (184 of them embedding); `push
+  int8`: 1 min, 1.85 GB. The int8 query model keeps one MatMul in fp32 (`transformer_encoder.2/ffn/w3`, chosen by
+  `export_onnx.py`): cosine to PyTorch min 0.993, mean 0.996, 174 MB, 9.2 ms a query.
+- The old benchmark of this file, dense hit@10: 0.907 for the concepts and 0.627 for the sources, against pack 4's
+  0.907 and 0.653. It is the only measure that went down; the real searches' sources went up.
+- `VectorIndexBuilder` here (4 CPUs, `-Xmx8g`): 77 min, 2.1 GB, one segment.
+- `check_vectors.py`, 300 rows: cosine min 0.983, mean 0.995 (0.296 against the next row's line), against pack 4's 0.965
+  and 0.985.
+- `eval-pool/pack_ranks.py`: within the noise of `tune14` in PyTorch on every evaluation; against `tune3` (pack 4's
+  model), above the noise in the 451 judged searches (first good 262 against 230, the source first 121 against 98) and in
+  crfh1672's first ten (373 against 366), and no evaluation goes down.
+- `IndexCheck.kt` (built from Pardes's main of 2026-11-28) and `check_index.py`, the 455 queries of section 7
+  (`check_index_queries.py`):
+  - the app's query vectors against Python's: cosine min 0.9983, mean 0.9997;
+  - the exact first ten that the app's dense search finds, by score: 0.959 for the real searches over all books, 0.970
+    for eval-100's, 0.976 for 40 words of a random line, 0.982 to 0.990 over the base books;
+  - 14 ms on average for a real search over all books, 3 ms over the base books, 19 ms for 40 words;
+  - every search gave its 150 lines.
+
 ## Speed and size of the query model (4-core cloud CPU, one short query)
 
 | model | layers | dimensions | int8 ONNX | query |
