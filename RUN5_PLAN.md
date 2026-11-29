@@ -14,6 +14,9 @@
     ([`eval-pool/results-outside-judged.md`](eval-pool/results-outside-judged.md)). בשום מבחן הוא לא יורד
     ([`eval-pool/results-collection.md`](eval-pool/results-collection.md), חבילה 5).
 - **מורה 4** שוחרר: [`tuned-634aeea`](https://github.com/efrul/pardes-semantic/releases/tag/tuned-634aeea).
+- **מורה 5** שוחרר ב־29.11: [`tuned-f65e398`](https://github.com/efrul/pardes-semantic/releases/tag/tuned-f65e398),
+  כלומר `berel1`, ‏BEREL_3.0 על הנתונים של `tune14`. הוא ב־Apache 2.0, והטקסט של הרישיון בתוך ה־zip.
+  ‏`release_model.py` נותן עכשיו לכל מודל את הרישיון והקרדיט של הבסיס שלו (`BASES`).
 - **BEREL** (סעיף 2, [`eval-pool/results-berel.md`](eval-pool/results-berel.md)): השילוב שלו עם `tune14` עדיף על `tune14`
   מעל הרעש, גם במבחנים שאף מודל לא בחר בהם את השורות: 1,582 מול 1,425 ראשונות מ־3,000 שאלות שנשמרו בצד. הכלל של סעיף 2
   מתקיים. שני מודלים באפליקציה מגדילים את החבילה, ולכן ההחלטה של המשתמש (למטה, "מחכה להחלטת המשתמש").
@@ -221,7 +224,10 @@
 1. **ההטמעה של הספרייה ב־`berel1`** (`push embed --as embedb --chosen tuned --from tune=berel1 --short-merge 8
    --strip-number --release v3-20261012193827 --hours 8`): נשלחה ב־29.11 ב־17:40 UTC. הווקטורים של `tune14` כבר ב־`embed`
    של חבילה 5.
-2. **האינדקס המשותף** (`push joint --as joint5 --joint embed,embedb`, במעבד של Kaggle, בלי מכסת GPU):
+   - **הסתיימה:** 4,817,891 שורות ב־154 דקות, כמו בחבילה 5. ה־ONNX ב־int8 מול PyTorch: קוסינוס מינימלי 0.9845, ממוצע
+     0.9913, אותה ראשונה ב־12 מתוך 12.
+2. **האינדקס המשותף** (`push joint --as joint5 --joint embed,embedb`, במעבד של Kaggle, בלי מכסת GPU), נשלח ב־29.11
+   ב־21:15 UTC:
    - [`joint_vectors.py`](joint_vectors.py) מתאים את שני סטי הווקטורים לפי מזהה השורה. כל מודל מסדר את השורות לפי האורך
      בטוקנים שלו, ולכן הסדר שונה.
    - ה־PCA מותאם על 200,000 שורות של האינדקס.
@@ -238,6 +244,12 @@
      NFD ושתי החלפות.
    - ההדגשות נשארות ב־`tune14` לבד.
 7. **החבילה** (`package_pack.py`), וההרצה של `semantic-release.yml`.
+   - **הרישיון:** BEREL הוא ב־Apache 2.0 (`TRAINING_PLAN.md`, רישוי). החבילה מעבירה את הטקסט של הרישיון
+     (`licenses/Apache-2.0.txt`, כמו ש־`release_model.py` מעביר אותו כ־`LICENSE-Apache-2.0.txt`), ואת `NOTICE.md`, שנותן
+     מ־29.11 את הקרדיט של BEREL.
+   - ב־`pardes-model.json` של `embedb` הרישיון הוא עדיין "the base model's own": ‏`joint_model.py` יכתוב בו Apache-2.0.
+   - העותק של `NOTICE.md` בפרדס עודכן בענף `ccr-4e8880c7-xyr3yi` שם. הוא צריך להתמזג לפני החבילה, כי אנדרואיד מציג
+     אותו ברישיונות.
 
 ## מחכה להחלטת המשתמש
 
