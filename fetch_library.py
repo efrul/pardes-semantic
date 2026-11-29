@@ -5,6 +5,8 @@
 
 The bundle (seforim_bundle.tar.zst.partNN) is one zstd-compressed tar; only seforim.db and release_info.txt are
 written (8 GB). The Lucene indexes in it are read past, not kept: the semantic index is built from the database alone.
+--indexes keeps them too (seforim.db.lucene, lexical.db and the rest, 5 GB more), for the app's own engines in
+eval-100/harness (judge/README.md); --no-db leaves seforim.db out, for a folder that has it already.
 """
 
 import argparse
@@ -65,6 +67,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--release", help="a release tag (default: the latest)")
+    ap.add_argument("--indexes", action="store_true", help="keep the Lucene indexes and lexical.db too (the harness)")
+    ap.add_argument("--no-db", action="store_true", help="leave seforim.db out (with --indexes, beside one fetched before)")
     args = ap.parse_args()
     tag = args.release or latest_tag()
     print(f"SeforimLibrary release {tag}", flush=True)
@@ -72,7 +76,10 @@ def main() -> None:
     stream = zstandard.ZstdDecompressor().stream_reader(Parts(tag), read_size=1 << 20)
     with tarfile.open(fileobj=stream, mode="r|") as tar:
         for member in tar:
-            if member.name.lstrip("./") in KEEP:
+            name = member.name.lstrip("./")
+            if args.no_db and name == "seforim.db":
+                continue
+            if name in KEEP or (args.indexes and (member.isfile() or member.isdir())):
                 try:
                     tar.extract(member, args.out, filter="data")
                 except TypeError:  # Python before 3.11.4 (Kaggle's may be): no extraction filters
