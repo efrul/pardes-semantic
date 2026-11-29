@@ -8,13 +8,18 @@ measured by how often it picks the passage tune14 picks, and how fast. Nothing o
     python eval-pool/probes/static_highlights.py passages --lines 60000 --out build/static     # passages, tune14's vectors
     python eval-pool/probes/static_highlights.py train --dir build/static                       # the table (table.npy)
     python eval-pool/probes/static_highlights.py agree --dir build/static --spec build/judge2/measure.json
+    python eval-pool/probes/static_highlights.py small --dir build/static2 --out build/small --layers 2   # a small model
+    python eval-pool/probes/static_highlights.py agree --dir build/static2 --spec ... --student build/small
 
 passages: lines of the library drawn at random, cut as the app cuts them (Passages.kt, ported below), each passage
 cleaned and embedded by tune14 as a document. train: the table starts as tune14's vector of each piece alone, then is
 fitted on the passages (the cosine of the mean of the pieces with tune14's vector), on 95% of them, the rest kept to
 measure. agree: for each search of a pool spec and each of its lines with more than one passage, the passage tune14
 picks against the query's vector by tune14, and the one the table picks against the same vector; beside them the
-passage holding most of the query's words, and the first. Prints numbers only.
+passage holding most of the query's words, and the first. small: a small model instead of a table, tune14 cut to
+--layers of its layers (its first and last, distill_model.py's cut), its pieces' embeddings and its projection kept,
+taught tune14's vectors of the passages by their cosine; agree --student measures it in the table's place. Prints
+numbers only.
 """
 import argparse
 import json
@@ -127,14 +132,14 @@ def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
-def embed_texts(texts, prefix):
-    """tune14's normalized vectors of [texts] (prefixed), as pool_rank.py embeds documents and queries."""
+def embed_texts(texts, prefix, source=TUNE14):
+    """A model's (tune14's) normalized vectors of [texts] (prefixed), as pool_rank.py embeds documents and queries."""
     import torch
     import pool_rank
     from pardes_semantic import model as m
     from pardes_semantic.clean import clean
     torch.set_num_threads(4)
-    loaded = m.load("cpu", torch.float32, TUNE14)
+    loaded = m.load("cpu", torch.float32, str(source))
     if prefix == "query":
         return unit(np.asarray(pool_rank.embed_queries(loaded, [m.QUERY_PREFIX + clean(t) for t in texts]), np.float32))
     vec = pool_rank.embed_docs(loaded, {i: m.DOCUMENT_PREFIX + clean(t) for i, t in enumerate(texts)}, 8192)
@@ -229,9 +234,53 @@ def cmd_train(args):
     np.save(args.dir / "table.npy", emb.weight.detach().numpy().astype(np.float32))
 
 
+def cmd_small(args):
+    import torch
+    from distill_model import kept_layers
+    from pardes_semantic import model as m
+    from pardes_semantic.clean import clean
+    from train_model import load_st
+    torch.manual_seed(args.seed)
+    torch.set_num_threads(4)
+    passages = json.loads((args.dir / "passages.json").read_text("utf-8"))
+    targets = np.load(args.dir / "targets.npy").astype(np.float32)
+    order = np.random.default_rng(args.seed).permutation(len(passages))[: args.texts]
+    student = load_st(TUNE14, "cpu")
+    student.max_seq_length = 128
+    auto = student[0].auto_model
+    total = len(auto.transformer_encoder)
+    keep = kept_layers(total, args.layers)
+    auto.transformer_encoder = torch.nn.ModuleList([auto.transformer_encoder[i] for i in keep])
+    auto.config.num_hidden_layers = len(keep)
+    # The pieces' embeddings stay tune14's: only the layers kept and the projection learn
+    for param in student.parameters():
+        param.requires_grad = param.shape[0] != auto.config.vocab_size
+    trainable = [q for q in student.parameters() if q.requires_grad]
+    opt = torch.optim.AdamW(trainable, lr=args.lr)
+    steps = len(order) // args.batch
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min(1.0, (k + 1) / 100) * max(0.0, 1 - k / steps))
+    print(f"student: layers {keep} of {total}, {sum(q.numel() for q in trainable)} parameters learn, {steps} steps", flush=True)
+    student.train()
+    t0 = time.time()
+    for k in range(steps):
+        rows = order[k * args.batch:(k + 1) * args.batch]
+        features = student.tokenize([m.DOCUMENT_PREFIX + clean(passages[r]) for r in rows])
+        out = student(features)["sentence_embedding"]
+        loss = (1 - torch.nn.functional.cosine_similarity(out, torch.from_numpy(targets[rows]))).mean()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        sched.step()
+        if (k + 1) % 100 == 0 or k + 1 == steps:
+            print(f"step {k + 1}/{steps}: cosine {1 - loss.item():.3f}, {(time.time() - t0) / 60:.1f} min", flush=True)
+    student.eval()
+    student.save(str(args.out))
+    print(f"-> {args.out}")
+
+
 def cmd_agree(args):
     tok = tokenizer()
-    table = np.load(args.dir / "table.npy")
+    table = None if args.student else np.load(args.dir / "table.npy")
     con = sqlite3.connect("file:build/library/seforim.db?mode=ro", uri=True)
     searches = json.loads(args.spec.read_text("utf-8"))["searches"]
     cases = []                                    # (query index, line text, passage ranges)
@@ -250,8 +299,12 @@ def cmd_agree(args):
     model_vectors = embed_texts(texts, "document")
     model_time = time.time() - t0
     t0 = time.time()
-    piece_ids = pieces(tok, texts)
-    static_vectors = unit(np.stack([table[x].mean(axis=0) if x else np.zeros(table.shape[1], np.float32) for x in piece_ids]))
+    if args.student:
+        static_vectors = embed_texts(texts, "document", args.student)
+    else:
+        piece_ids = pieces(tok, texts)
+        static_vectors = unit(np.stack([table[x].mean(axis=0) if x else np.zeros(table.shape[1], np.float32)
+                                        for x in piece_ids]))
     static_time = time.time() - t0
     from pardes_semantic.clean import clean
     margins = []                                   # per line: the table's margin of its first over its second, agreed
@@ -312,8 +365,17 @@ def main():
     a.add_argument("--dir", type=Path, default=Path("build/static"))
     a.add_argument("--spec", type=Path, required=True, help="a pool spec of real searches and their lines")
     a.add_argument("--lines", type=int, default=12, help="the first lines of each search's candidates")
+    a.add_argument("--student", type=Path, help="a small model (small's) in the table's place")
+    m = sub.add_parser("small")
+    m.add_argument("--dir", type=Path, default=Path("build/static2"), help="passages' passages.json and targets.npy")
+    m.add_argument("--out", type=Path, default=Path("build/small"))
+    m.add_argument("--layers", type=int, default=2)
+    m.add_argument("--texts", type=int, default=120_000)
+    m.add_argument("--batch", type=int, default=64)
+    m.add_argument("--lr", type=float, default=1e-4)
+    m.add_argument("--seed", type=int, default=5811)
     args = ap.parse_args()
-    {"passages": cmd_passages, "train": cmd_train, "agree": cmd_agree}[args.cmd](args)
+    {"passages": cmd_passages, "train": cmd_train, "agree": cmd_agree, "small": cmd_small}[args.cmd](args)
 
 
 if __name__ == "__main__":
