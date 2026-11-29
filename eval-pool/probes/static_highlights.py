@@ -255,6 +255,8 @@ def cmd_agree(args):
     static_time = time.time() - t0
     from pardes_semantic.clean import clean
     agree = words_agree = first_agree = 0
+    within = {2: 0, 3: 0}                          # tune14's passage among the table's first two, three
+    narrowed = {2: 0, 3: 0}                        # the passages tune14 would read after the table narrowed them
     k = 0
     for qi, line, ranges in cases:
         n = len(ranges)
@@ -262,6 +264,9 @@ def cmd_agree(args):
         mv, sv = model_vectors[k:k + n], static_vectors[k:k + n]
         chosen = int(np.argmax(mv @ q))
         agree += int(np.argmax(sv @ q)) == chosen
+        for top in within:
+            within[top] += chosen in np.argsort(-(sv @ q))[:top]
+            narrowed[top] += min(top, n)
         qwords = {w for w in clean(searches[qi]["query"]).split() if len(w) > 1}
         overlap = [len(qwords & set(clean(t).split())) for t in texts[k:k + n]]
         words_agree += int(np.argmax(overlap)) == chosen
@@ -271,6 +276,9 @@ def cmd_agree(args):
     print(f"the static table picks tune14's passage in {agree} of {total} lines ({100 * agree / total:.1f}%)")
     print(f"  most of the query's words: {words_agree} ({100 * words_agree / total:.1f}%); the first passage: "
           f"{first_agree} ({100 * first_agree / total:.1f}%)")
+    for top in within:
+        print(f"  tune14's passage among the table's first {top}: {within[top]} ({100 * within[top] / total:.1f}%), "
+              f"so that tune14 reads {narrowed[top]} passages instead of {len(texts)}")
     print(f"  {len(texts)} passages: tune14 {model_time:.1f} s, the table {static_time:.2f} s (this machine, 4 CPUs)")
 
 
