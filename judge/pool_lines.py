@@ -8,10 +8,12 @@ of one model chose (the bias of the 451 judged searches, ../eval-pool/results-be
 
 The ranks name a search as the pool spec does (judged/k-0001, the search numbered 1 in the run). Writes a tsv for
 make_batches.py --lines: search (the run's number), lineId, from (page, or the models whose first lines hold it).
+Each search's lines in a shuffled order (by its number), so that a judge reads no model's order and no page's first.
 """
 
 import argparse
 import json
+import random
 from pathlib import Path
 
 
@@ -39,7 +41,9 @@ def main() -> None:
             for line_id in ranks.get(f"judged/{args.prefix}-{number:04d}", {}).get("ids", [])[:args.top]:
                 lines.setdefault(line_id, []).append(name)
         extra += sum(1 for sources in lines.values() if "page" not in sources)
-        rows += [(number, line_id, "+".join(sources)) for line_id, sources in lines.items()]
+        shown = sorted(lines)
+        random.Random(number).shuffle(shown)
+        rows += [(number, line_id, "+".join(lines[line_id])) for line_id in shown]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8") as f:
         f.write("search\tlineId\tfrom\n")
