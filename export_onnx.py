@@ -15,6 +15,7 @@ and fails (exit 1) if the int8 model drifts from PyTorch beyond the thresholds b
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 import time
@@ -207,22 +208,41 @@ def main() -> int:
     report["query_latency_ms"] = round((time.perf_counter() - t0) / 20 * 1000, 1)
     print(f"int8 query latency: {report['query_latency_ms']} ms")
 
-    # Always Dicta's own tokenizer.json: training does not change the tokenizer, but saving a trained model writes
-    # its training truncation (256) into the file
+    # Dicta's own tokenizer.json for a model of Dicta's vocabulary: training does not change the tokenizer, but saving
+    # a trained model writes its training truncation (256) into the file. A model of another family (kaggle_run.py
+    # --start-hub, as BEREL) keeps its own, without that truncation: with Dicta's its queries became other tokens, and
+    # berel1's benchmark read 0.003 (2026-11-29)
     from huggingface_hub import hf_hub_download
-    shutil.copy(hf_hub_download(m.MODEL_ID, "tokenizer.json", revision=m.MODEL_REVISION), out / "tokenizer.json")
+    from tokenizers import Tokenizer
+    dicta = hf_hub_download(m.MODEL_ID, "tokenizer.json", revision=m.MODEL_REVISION)
+    own = Path(args.source) / "tokenizer.json" if args.source else None
+    base = m.MODEL_ID
+    if own and own.is_file() and Tokenizer.from_file(str(own)).get_vocab() != Tokenizer.from_file(dicta).get_vocab():
+        spec = json.loads(own.read_text("utf-8"))
+        spec["truncation"] = None
+        (out / "tokenizer.json").write_text(json.dumps(spec, ensure_ascii=False), "utf-8")
+        # sentence-transformers' model card names the model it started from
+        card = Path(args.source) / "README.md"
+        found = re.search(r"^base_model:\s*(\S+)", card.read_text("utf-8"), re.M) if card.is_file() else None
+        base = found.group(1) if found else "unknown"
+        print(f"Not Dicta's vocabulary: the model's own tokenizer.json, base model {base}")
+    else:
+        shutil.copy(dicta, out / "tokenizer.json")
+    dicta_based = base == m.MODEL_ID
 
     manifest = {
         "format": 1,
         "id": loaded.model_id,
         "quantization": "int8 dynamic, per channel, reduce range, " + ("MatMul" if args.no_gather else "MatMul+Gather")
                         + (f", {len(fp32_nodes)} MatMul left fp32 ({', '.join(fp32_nodes)})" if fp32_nodes else ""),
-        "baseModel": m.MODEL_ID,
-        "baseModelRevision": m.MODEL_REVISION,
-        # A local model is the Dicta one fine-tuned and/or distilled on the library's links (train_model.py)
+        "baseModel": base,
+        "baseModelRevision": m.MODEL_REVISION if dicta_based else None,
+        # A local model is the Dicta one fine-tuned and/or distilled on the library's links (train_model.py), or
+        # another family's model fine-tuned on them, whose licence is its own: to check before any release
         "derived": args.source is not None,
-        "license": "CC-BY-4.0",
-        "attribution": "neodictabert-bilingual-embed by Dicta: The Israel Center for Text Analysis, CC BY 4.0; "
+        "license": "CC-BY-4.0" if dicta_based else "the base model's own",
+        "attribution": ("neodictabert-bilingual-embed by Dicta: The Israel Center for Text Analysis, CC BY 4.0; "
+                        if dicta_based else f"{base} by its authors, under its own licence; ")
                        + ("fine-tuned on the library's links, " if args.source else "")
                        + "converted to ONNX and quantized to int8 by Pardes",
         "onnx": int8.name,
