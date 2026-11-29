@@ -51,7 +51,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build" / "kaggle"
-STAGES = ("train", "tune", "distill", "embed", "int8", "pool", "patch")
+STAGES = ("train", "tune", "distill", "embed", "int8", "pool", "patch", "joint")
 CODE = ["*.py", "pardes_semantic/*.py", "NOTICE.md", "eval-pool/probes/collection/test_rank.py"]   # the last: --tests
 
 # The script Kaggle runs: unpacks the code, installs what Kaggle's image lacks, runs the stage
@@ -321,6 +321,15 @@ elif STAGE == "patch":
        f"--source {source} --short-merge {OPTIONS['short_merge']} {strip} --changed-only --out {TMP}/vectors-patch")
     sh(f"python quantize_vectors.py --vectors {TMP}/vectors-patch --out {OUT}/vectors-patch-int8")
     sh(f"cp {TMP}/vectors-patch/short-ids.i64 {OUT}/vectors-patch-int8/")
+elif STAGE == "joint":
+    # One index for two models (joint_vectors.py, --joint embed,embedb): two embed kernels' vectors of the library,
+    # matched by line id, joined and projected to 384 as int8; each kernel's query model beside them, for the pack
+    folders = [find_input("embed", "vectors", k) for k in OPTIONS["joint"]]
+    sh(f"python joint_vectors.py --a {folders[0]} --b {folders[1]} --out {OUT}/vectors-joint")
+    for kernel, folder in zip(OPTIONS["joint"], folders):
+        for name in sorted(os.listdir(os.path.dirname(folder))):
+            if name.startswith("model-"):
+                sh(f"cp -r {os.path.join(os.path.dirname(folder), name)} {OUT}/{name}-{kernel}")
 elif STAGE == "int8":
     # The download: the vectors as the index stores them (2.2 GB for the library, not 8.8), and the query model
     vectors = find_input("embed", "vectors")
@@ -422,7 +431,7 @@ def kernels_of(opts: argparse.Namespace) -> dict[str, str]:
 
 
 def push(stage: str, opts: argparse.Namespace) -> None:
-    if not opts.dry_run and stage != "int8":
+    if not opts.dry_run and stage not in ("int8", "joint"):
         check_quota(stage, opts)
     name = opts.as_ or stage
     kernels = kernels_of(opts)
@@ -438,7 +447,7 @@ def push(stage: str, opts: argparse.Namespace) -> None:
                "questions": [f.name for f in opts.questions], "negatives": opts.negatives, "start": opts.start, "start_hub": opts.start_hub,
                "lr": opts.lr, "matryoshka": opts.matryoshka, "kernels": kernels, "kernel": name,
                "teachers": opts.teachers.split(",") if opts.teachers else [], "student_from": opts.student_from,
-               "tests": [f.name for f in opts.tests]}
+               "tests": [f.name for f in opts.tests], "joint": opts.joint.split(",") if opts.joint else []}
     data = {}
     datasets = []
     if stage == "train" and opts.train_pairs:
@@ -463,6 +472,8 @@ def push(stage: str, opts: argparse.Namespace) -> None:
         if opts.teacher_embeddings:
             files["teacher-embeddings.npy"] = opts.teacher_embeddings
         datasets.append(upload(name, files, opts.dry_run))
+    if stage == "joint" and len((opts.joint or "").split(",")) != 2:
+        sys.exit("joint needs --joint <embed kernel>,<embed kernel> (embed,embedb: tune14's vectors, then BEREL's)")
     if stage == "patch" and not (opts.model_release and opts.release):
         sys.exit("patch needs --model-release (a model's release tag here, e.g. student-695cbe2) and --release")
     if stage == "pool":
@@ -488,14 +499,15 @@ def push(stage: str, opts: argparse.Namespace) -> None:
                + [slug(k) for k in (opts.teachers or "").split(",") if k]
                + ([slug(opts.student_from)] if opts.student_from else []),
                "embed": [of("train"), of("distill")] + ([of("tune")] if opts.chosen == "tuned" else []),
-               "int8": [of("embed")], "pool": [of("train"), of("distill"), of("tune")], "patch": []}[stage]
+               "int8": [of("embed")], "pool": [of("train"), of("distill"), of("tune")], "patch": [],
+               "joint": [slug(k) for k in (opts.joint or "").split(",") if k]}[stage]
     if stage == "pool":  # the kernels its --models name ("tune2/tuned")
         named = {spec.partition("@")[0].rpartition("/")[0] for spec in opts.models.split(",")
                  if not spec.startswith("st:")} - {""}
         sources += [slug(k) for k in sorted(named) if slug(k) not in sources]
     meta = {
         "id": slug(name), "title": f"pardes-semantic-{name}", "code_file": "run.py", "language": "python",
-        "kernel_type": "script", "is_private": True, "enable_gpu": stage != "int8", "enable_internet": True,
+        "kernel_type": "script", "is_private": True, "enable_gpu": stage not in ("int8", "joint"), "enable_internet": True,
         "dataset_sources": datasets, "competition_sources": [], "kernel_sources": sources, "model_sources": [],
     }
     if meta["enable_gpu"] and opts.accelerator:
@@ -612,6 +624,8 @@ def main() -> None:
                     "pool: the release the evaluations ran on")
     ap.add_argument("--accelerator", default="NvidiaTeslaT4",
                     help="the GPU stages' Kaggle machine shape (NvidiaTeslaP100 is retired); empty: Kaggle's default")
+    ap.add_argument("--joint", help="joint: the two embed kernels whose vectors become one index (embed,embedb: "
+                                    "tune14's, then BEREL's; joint_vectors.py), on the CPU")
     ap.add_argument("--every", type=int, default=120, help="wait: seconds between status checks")
     ap.add_argument("--dry-run", action="store_true", help="push: write the kernel in build/kaggle, do not send it")
     args = ap.parse_args()

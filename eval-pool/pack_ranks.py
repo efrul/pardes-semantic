@@ -6,6 +6,10 @@ pool_rank.py (PyTorch on both sides), the same measures show what the pack loses
 vectors. No GPU: 20 s for the 1,617 searches of pool v13.
 
     python pack_ranks.py --spec pool.json --vectors vectors-int8 --model model-tuned --out ranks-pack4.json
+
+A model of two parts (../joint_model.py, format 2: one index for two models) embeds the query with each part, joins
+their normalized vectors with the square roots of its weights and projects them by its projection, as
+../joint_vectors.py made the index.
 """
 
 import argparse
@@ -36,17 +40,36 @@ def main() -> None:
     sorted_ids = ids[order]
 
     spec = json.loads((args.model / "pardes-model.json").read_text(encoding="utf-8"))
-    tok = Tokenizer.from_file(str(args.model / spec["tokenizer"]))
-    tok.enable_truncation(spec["queryMaxTokens"])
-    sess = ort.InferenceSession(str(args.model / spec["onnx"]), providers=["CPUExecutionProvider"])
-    names = {i.name for i in sess.get_inputs()}
 
-    def embed(text):
-        e = tok.encode(spec["queryPrefix"] + clean(text))
-        feed = {"input_ids": np.array([e.ids], dtype=np.int64),
-                "attention_mask": np.array([e.attention_mask], dtype=np.int64)}
-        v = sess.run([spec["output"]], {k: x for k, x in feed.items() if k in names})[0][0]
-        return v / np.linalg.norm(v)
+    def query_model(folder: Path, spec: dict):
+        """The query's normalized vector by one model (format 1): its prefix, the app's clean, its truncation."""
+        tok = Tokenizer.from_file(str(folder / spec["tokenizer"]))
+        tok.enable_truncation(spec["queryMaxTokens"])
+        sess = ort.InferenceSession(str(folder / spec["onnx"]), providers=["CPUExecutionProvider"])
+        names = {i.name for i in sess.get_inputs()}
+
+        def embed(text):
+            e = tok.encode(spec["queryPrefix"] + clean(text))
+            feed = {"input_ids": np.array([e.ids], dtype=np.int64),
+                    "attention_mask": np.array([e.attention_mask], dtype=np.int64),
+                    "token_type_ids": np.zeros((1, len(e.ids)), dtype=np.int64)}
+            v = sess.run([spec["output"]], {k: x for k, x in feed.items() if k in names})[0][0]
+            return v / np.linalg.norm(v)
+        return embed
+
+    if spec.get("format", 1) >= 2:
+        # Two parts: each one's vector normalized, joined with the square roots of the weights, projected, normalized
+        parts = [query_model(args.model / name, json.loads((args.model / name / "pardes-model.json").read_text("utf-8")))
+                 for name in spec["parts"]]
+        rows, cols = spec["projectionShape"]
+        projection = np.fromfile(args.model / spec["projection"], dtype="<f4").reshape(rows, cols)
+        weights = np.sqrt(np.asarray(spec["weights"], dtype=np.float32))
+
+        def embed(text):
+            v = projection @ np.concatenate([w * part(text) for w, part in zip(weights, parts)])
+            return v / np.linalg.norm(v)
+    else:
+        embed = query_model(args.model, spec)
 
     ranks, total, missing = {}, 0, 0
     for s in searches:
