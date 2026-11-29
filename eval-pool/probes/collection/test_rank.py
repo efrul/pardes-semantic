@@ -11,7 +11,8 @@ are the same for every model: the kept lines, and lines drawn from their books, 
 the place of each question's line; --compare pairs two models question by question, against twice the noise. --test:
 another test build_collection_pairs.py kept out (micropedia's, of the second run). --vectors keeps the model's vectors
 of the lines and the questions too (<test>-<name>-vectors.npz); --fuse ranks by two or more models' cosines,
-weighted and summed (eval-pool/probes/fuse_ranks.py --raw), from their vectors, as one model named by --as.
+weighted and summed (eval-pool/probes/fuse_ranks.py --raw), from their vectors, as one model named by --as. --dims 384:
+also the vectors' first 384 dimensions, renormalized (a model trained with Matryoshka), as the model <name>-d384.
 """
 import argparse, collections, json, math, random, sqlite3, sys, time
 from pathlib import Path
@@ -54,6 +55,8 @@ def main() -> None:
     ap.add_argument("--vectors", action="store_true", help="keep the lines' and the questions' vectors")
     ap.add_argument("--fuse", nargs="+", help="<name>@<weight> of models run with --vectors")
     ap.add_argument("--as", dest="as_", help="--fuse: the name of the fused model")
+    ap.add_argument("--dims", help="comma separated: also the ranking by the vectors' first N dimensions, renormalized, "
+                                   "as <name>-d<N>")
     args = ap.parse_args()
     cands = args.test.with_name(f"{args.test.stem}-cands.json")
     if args.compare:
@@ -125,17 +128,26 @@ def main() -> None:
     docs = sorted(vec); M = np.stack([vec[d] for d in docs]); pos = {d: k for k, d in enumerate(docs)}
     test = [t for t in test if t["line"] in pos]
     Q = np.asarray(pool_rank.embed_queries(loaded, [m.QUERY_PREFIX + t["anchor"] for t in test]), dtype=np.float32)
-    # One product for every score, the question's own line's included: compared with its own dot product, computed
-    # apart, a line's score in M @ q was larger than itself in about a quarter of the questions (until 2026-11-29),
-    # which put it second where it was first
-    score = M @ Q.T
-    true = score[np.array([pos[t["line"]] for t in test]), np.arange(len(test))]
-    place = (score > true[None, :]).sum(0) + 1
     kinds = [t["type"] for t in test]
-    np.savez(result(args.test, args.name), place=place, type=np.array(kinds), line=np.array([t["line"] for t in test]))
-    if args.vectors:
-        np.savez(vectors(args.test, args.name), docs=np.array(docs), lines=np.array([t["line"] for t in test]), M=M, Q=Q)
-    report(f"{args.name}, among {len(docs)} lines", place, kinds)
+    rows = np.array([pos[t["line"]] for t in test])
+
+    def unit(v):
+        return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+
+    full = M.shape[1]
+    for name, n in [(args.name, full)] + [(f"{args.name}-d{d}", int(d)) for d in (args.dims or "").split(",") if d]:
+        Mn, Qn = (M, Q) if n == full else (unit(M[:, :n]), unit(Q[:, :n]))
+        # One product for every score, the question's own line's included: compared with its own dot product,
+        # computed apart, a line's score in M @ q was larger than itself in about a quarter of the questions (until
+        # 2026-11-29), which put it second where it was first
+        score = Mn @ Qn.T
+        true = score[rows, np.arange(len(test))]
+        place = (score > true[None, :]).sum(0) + 1
+        np.savez(result(args.test, name), place=place, type=np.array(kinds), line=np.array([t["line"] for t in test]))
+        if args.vectors:
+            np.savez(vectors(args.test, name), docs=np.array(docs), lines=np.array([t["line"] for t in test]), M=Mn,
+                     Q=Qn)
+        report(f"{name}, among {len(docs)} lines", place, kinds)
 
 
 if __name__ == "__main__":

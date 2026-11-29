@@ -9,6 +9,13 @@ embeddings of the texts (so the index is half the size at 384), and the student 
 teacher gives (MSE), on the queries and the passages of the pairs, and with --queries on searches like the users'
 (build_distill_queries.py: the pairs' queries are slices of passages, not questions). The teacher's ranking is what is
 kept: the benchmark (evaluate.py) says how much of it.
+
+--teachers a,b: the teacher is several models together, as eval-pool/probes/fuse_ranks.py --raw fuses them: each one's
+vector normalized, side by side, divided by the square root of their number, so that the cosine of two such vectors is
+the mean of the models' cosines (tune14 and BEREL, eval-pool/results-berel.md). Its PCA is the targets, as for one
+teacher; the models may be of other families, each with its own tokenizer. --student: start from that student (its
+layers, a Dense at its end) instead of a cut of the teacher, which a fusion has no layers for: its Dense is fitted
+again, by least squares from its pooled vectors to the targets, so that the training starts where a linear map can.
 """
 
 import argparse
@@ -31,6 +38,10 @@ def kept_layers(total: int, keep: int) -> list[int]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--teacher", help="a local model (train_model.py); default: the Dicta model")
+    ap.add_argument("--teachers", help="comma separated local models: the teacher is their fusion (the mean of their "
+                                       "cosines), instead of --teacher")
+    ap.add_argument("--student", help="a local student to start from (with a Dense at its end), instead of a cut of "
+                                      "the teacher: its Dense is fitted to the targets again")
     ap.add_argument("--pairs", type=Path, required=True, help="pairs.jsonl: its queries and passages are the texts")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--layers", type=int, default=7)
@@ -66,44 +77,84 @@ def main() -> None:
     if len(texts) <= args.dim:
         raise SystemExit(f"{len(texts)} texts cannot give a {args.dim}-dimension PCA: use more pairs")
 
-    teacher = load_st(args.teacher, args.device)
+    teachers = args.teachers.split(",") if args.teachers else []
+    teacher = None if teachers or args.student else load_st(args.teacher, args.device)
     gpu = args.device.startswith("cuda")
+    dtype = torch.bfloat16 if precision(gpu)["bf16"] else torch.float16
     # The teacher's embeddings are the long part on a small GPU: kept in --out, a resumed run does not redo them
     cache = args.out / "teacher-embeddings.npy"
     if cache.exists() and np.load(cache, mmap_mode="r").shape[0] == len(texts):
         raw = np.load(cache)
         print(f"Teacher embeddings from {cache}")
     else:
-        dtype = torch.bfloat16 if precision(gpu)["bf16"] else torch.float16
-        with torch.autocast("cuda", dtype=dtype, enabled=gpu):
-            raw = teacher.encode(texts, batch_size=128, convert_to_numpy=True, show_progress_bar=True)
-        raw = raw.astype(np.float32)
+        parts = []
+        for source in teachers or [args.teacher]:
+            model = teacher or load_st(source, args.device)
+            with torch.autocast("cuda", dtype=dtype, enabled=gpu):
+                part = model.encode(texts, batch_size=128, convert_to_numpy=True, show_progress_bar=True,
+                                    normalize_embeddings=bool(teachers)).astype(np.float32)
+            print(f"{source or m.MODEL_ID}: {part.shape[1]} dimensions")
+            parts.append(part)
+            if model is not teacher:
+                del model
+                gc.collect()
+                if gpu:
+                    torch.cuda.empty_cache()
+        # A fusion: the normalized vectors side by side, their cosine the mean of the models' cosines
+        raw = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1) / np.sqrt(len(parts), dtype=np.float32)
+        del parts
         args.out.mkdir(parents=True, exist_ok=True)
         np.save(cache, raw)
 
-    # PCA of the teacher's embeddings: the projection that keeps most of what distinguishes them
-    mean = raw.mean(axis=0)
-    _, _, vt = np.linalg.svd(raw - mean, full_matrices=False)
-    components = vt[: args.dim]
-    explained = float(((raw - mean) @ components.T).var(axis=0).sum() / (raw - mean).var(axis=0).sum())
+    # PCA of the teacher's embeddings: the projection that keeps most of what distinguishes them (the covariance's
+    # eigenvectors: a fusion's 1,152 dimensions over 445k texts are too many for the SVD of the whole matrix)
+    mean = raw.mean(axis=0, dtype=np.float64)
+    cov = np.zeros((raw.shape[1], raw.shape[1]))
+    for i in range(0, len(raw), 50_000):
+        block = raw[i:i + 50_000] - mean
+        cov += block.T @ block
+    values, vectors = np.linalg.eigh(cov / len(raw))
+    components = vectors[:, ::-1][:, : args.dim].T.astype(np.float32)
+    explained = float(values[::-1][: args.dim].sum() / values.sum())
     print(f"PCA to {args.dim} dimensions keeps {explained:.1%} of the variance")
     # No bias, no centring: the student's Dense is this same matrix, so student and targets are projected alike, and
     # the mean only adds the same offset to every vector
     targets = raw @ components.T
 
-    # The student is cut from a copy of the teacher on the CPU: two full models and the encoding's cache on a 16 GB
-    # GPU ran out of memory at the first training step
-    teacher.to("cpu")
-    if gpu:
-        torch.cuda.empty_cache()
-    student = copy.deepcopy(teacher)
-    auto = student[0].auto_model
-    total = len(auto.transformer_encoder)
-    keep = kept_layers(total, args.layers)
-    auto.transformer_encoder = torch.nn.ModuleList([auto.transformer_encoder[i] for i in keep])
-    auto.config.num_hidden_layers = len(keep)
-    print(f"Student: layers {keep} of {total}")
-    hidden = auto.config.hidden_size
+    if args.student:
+        # A student given: its own layers, its Dense fitted again to these targets, from its pooled vectors of some
+        # of the texts (the Dense taken off): the training starts from the best linear map, not from a basis it lacks
+        student = load_st(args.student, args.device)
+        if not isinstance(student[len(student) - 1], Dense):
+            raise SystemExit(f"{args.student}: no Dense at its end, as distill_model.py's students have")
+        del student[len(student) - 1]
+        auto = student[0].auto_model
+        keep, total = list(range(len(auto.transformer_encoder))), len(auto.transformer_encoder)
+        hidden = auto.config.hidden_size
+        sample = np.random.default_rng(0).choice(len(texts), size=min(len(texts), 60_000), replace=False)
+        with torch.autocast("cuda", dtype=dtype, enabled=gpu):
+            pooled = student.encode([texts[i] for i in sample], batch_size=128, convert_to_numpy=True,
+                                    show_progress_bar=True).astype(np.float32)
+        weight = np.linalg.lstsq(pooled, targets[sample], rcond=None)[0].T.astype(np.float32)
+        fitted = pooled @ weight.T
+        cosine = np.sum(fitted * targets[sample], axis=1) / (
+            np.linalg.norm(fitted, axis=1) * np.linalg.norm(targets[sample], axis=1) + 1e-12)
+        print(f"Student: {args.student}, its {total} layers; its Dense fitted to the targets: cosine {cosine.mean():.3f}")
+        components = weight
+    else:
+        # The student is cut from a copy of the teacher on the CPU: two full models and the encoding's cache on a 16 GB
+        # GPU ran out of memory at the first training step
+        teacher.to("cpu")
+        if gpu:
+            torch.cuda.empty_cache()
+        student = copy.deepcopy(teacher)
+        auto = student[0].auto_model
+        total = len(auto.transformer_encoder)
+        keep = kept_layers(total, args.layers)
+        auto.transformer_encoder = torch.nn.ModuleList([auto.transformer_encoder[i] for i in keep])
+        auto.config.num_hidden_layers = len(keep)
+        print(f"Student: layers {keep} of {total}")
+        hidden = auto.config.hidden_size
     dense = Dense(hidden, args.dim, bias=False, activation_function=torch.nn.Identity())
     with torch.no_grad():
         dense.linear.weight.copy_(torch.from_numpy(components))
@@ -137,8 +188,8 @@ def main() -> None:
     trainer.train(resume_from_checkpoint=resume)
     student.save(str(args.out))
     (args.out / "distill-info.json").write_text(json.dumps(
-        {"teacher": args.teacher or m.MODEL_ID, "layers": keep, "of": total, "dim": args.dim,
-         "pcaExplained": explained, "texts": len(texts)}, indent=2) + "\n", "utf-8")
+        {"teacher": teachers or args.teacher or m.MODEL_ID, "student": args.student, "layers": keep, "of": total,
+         "dim": args.dim, "pcaExplained": explained, "texts": len(texts)}, indent=2) + "\n", "utf-8")
     print(f"Saved to {args.out}")
 
 

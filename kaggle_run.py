@@ -13,6 +13,8 @@
     python kaggle_run.py push distill              # the 7-layer / 384-dim student of train's model, measured
     python kaggle_run.py push distill --teacher tuned --queries build/train/queries.txt   # of tune's, on searches too
     #   (--as distill12 --layers 12: a student of 12 layers, in a kernel of its own; --epochs 2: distilled twice as long)
+    python kaggle_run.py push distill --as distillf --teachers tune14,berel1 --student-from distill --queries ...
+    #   a student of two models together (the mean of their cosines), started from distill's student
     python kaggle_run.py push embed --chosen student --release v3-20261012193827   # the library's vectors, its model
     #   (--short-merge 8 --strip-number: its lines as pack 3's index holds them)
     python kaggle_run.py push int8                 # those vectors as int8 (a quarter of the size), with the model
@@ -173,8 +175,13 @@ elif STAGE == "tune":
     measure("tuned", f"{OUT}/tuned")
 elif STAGE == "distill":
     EVAL = find_input("train", "eval")
-    # The teacher: train's, or tune's (train's on the training questions)
+    # The teacher: train's, or tune's (train's on the training questions), or the fusion of kernels' tuned models
+    # (--teachers tune14,berel1); the student a cut of it, or a kernel's student (--student-from distill)
     teacher = find_input("tune", "tuned") if OPTIONS["teacher"] == "tuned" else find_input("train", "teacher")
+    teachers = ",".join(find_input("tune", "tuned", k) for k in OPTIONS.get("teachers") or [])
+    teacher = f"--teachers {teachers}" if teachers else f"--teacher {teacher}"
+    if OPTIONS.get("student_from"):
+        teacher += f" --student {find_input('distill', 'student', OPTIONS['student_from'])}"
     pairs = os.path.join(find_input("train", "train"), "pairs.jsonl")
     queries = f"--queries {find_data('queries.txt')}" if find_data("queries.txt") else ""
     if OPTIONS.get("rank"):
@@ -182,10 +189,10 @@ elif STAGE == "distill":
         more = " ".join(f"--more-pairs {find_data(name)}" for name in OPTIONS["more"])
         given = find_data("teacher-embeddings.npy")
         given = f"--teacher-embeddings {given}" if given else ""
-        sh(f"python distill_rank.py --teacher {teacher} --pairs {pairs} --links {OPTIONS['links']} {more} {queries} "
+        sh(f"python distill_rank.py {teacher} --pairs {pairs} --links {OPTIONS['links']} {more} {queries} "
            f"{given} --out {OUT}/student --deadline {DEADLINE - 1800}")
     else:
-        sh(f"python distill_model.py --teacher {teacher} --pairs {pairs} {queries} --out {OUT}/student --texts {OPTIONS['texts']} --batch-size {OPTIONS['distill_batch']} "
+        sh(f"python distill_model.py {teacher} --pairs {pairs} {queries} --out {OUT}/student --texts {OPTIONS['texts']} --batch-size {OPTIONS['distill_batch']} "
            f"--layers {OPTIONS.get('layers', 7)} --epochs {OPTIONS.get('epochs', 1.0)} --deadline {DEADLINE - 1800}")
     sh(f"rm -rf {OUT}/student/checkpoints {OUT}/student/teacher-embeddings.npy")
     measure("student", f"{OUT}/student")
@@ -409,7 +416,8 @@ def push(stage: str, opts: argparse.Namespace) -> None:
                "short_merge": opts.short_merge if opts.short_merge is not None else 8 if stage == "patch" else 0,
                "strip_number": opts.strip_number, "more": [f.name for f in opts.more] if stage in ("tune", "distill") else [],
                "questions": [f.name for f in opts.questions], "negatives": opts.negatives, "start": opts.start, "start_hub": opts.start_hub,
-               "lr": opts.lr, "matryoshka": opts.matryoshka, "kernels": kernels, "kernel": name}
+               "lr": opts.lr, "matryoshka": opts.matryoshka, "kernels": kernels, "kernel": name,
+               "teachers": opts.teachers.split(",") if opts.teachers else [], "student_from": opts.student_from}
     data = {}
     datasets = []
     if stage == "train" and opts.train_pairs:
@@ -425,6 +433,8 @@ def push(stage: str, opts: argparse.Namespace) -> None:
         if len(files) < len(opts.questions) + len(opts.more):
             sys.exit("tune: two of --questions and --more have the same file name, as the dataset would")
         datasets.append(upload(name, files, opts.dry_run))
+    if stage == "distill" and opts.rank and (opts.teachers or opts.student_from):
+        sys.exit("distill --rank (distill_rank.py) has one teacher and cuts its student: no --teachers, no --student-from")
     if stage == "distill" and (opts.queries or opts.more or opts.teacher_embeddings):
         # 145k searches make a script of 2.5 MB, which Kaggle refuses: they travel as a private dataset, with --rank's pairs
         files = {"queries.txt": opts.queries} if opts.queries else {}
@@ -447,7 +457,9 @@ def push(stage: str, opts: argparse.Namespace) -> None:
     (d / "run.py").write_text(script, "utf-8")
     of = lambda s: slug(kernels.get(s, s))  # noqa: E731
     sources = {"train": [slug("train")] if opts.train_pairs else [], "tune": [of("train")] + ([of("distill")] if opts.start == "student" else []),
-               "distill": [of("train")] + ([of("tune")] if opts.teacher == "tuned" else []),
+               "distill": [of("train")] + ([of("tune")] if opts.teacher == "tuned" and not opts.teachers else [])
+               + [slug(k) for k in (opts.teachers or "").split(",") if k]
+               + ([slug(opts.student_from)] if opts.student_from else []),
                "embed": [of("train"), of("distill")] + ([of("tune")] if opts.chosen == "tuned" else []),
                "int8": [of("embed")], "pool": [of("train"), of("distill"), of("tune")], "patch": []}[stage]
     if stage == "pool":  # the kernels its --models name ("tune2/tuned")
@@ -539,6 +551,10 @@ def main() -> None:
     ap.add_argument("--teacher", choices=("teacher", "tuned"), default="teacher",
                     help="distill: train's teacher, or tune's (train's on the training questions)")
     ap.add_argument("--queries", type=Path, help="distill: build_distill_queries.py's searches, distilled on too")
+    ap.add_argument("--teachers", help="distill: the teacher is the fusion of these kernels' tuned models, comma separated "
+                                       "(tune14,berel1: the mean of their cosines, distill_model.py --teachers)")
+    ap.add_argument("--student-from", help="distill: start from this kernel's student (distill: student 5) instead of a "
+                                           "cut of the teacher (distill_model.py --student)")
     ap.add_argument("--teacher-embeddings", type=Path,
                     help="distill --rank: an earlier run's teacher-embeddings.npy of the same inputs, not computed again")
     ap.add_argument("--rank", action="store_true",
