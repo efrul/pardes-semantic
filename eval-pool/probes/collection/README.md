@@ -14,6 +14,6 @@
 | [`embed_pairs.py`](embed_pairs.py) | הווקטורים של `tune3` למדגם של זוגות, בלי שורות שמבחן מדרג |
 | [`learn.py`](learn.py) | מקומה של השורה הנכונה לשאלות שנשארו בחוץ, ומטריצה אחת שנלמדת מהשאר |
 | [`companion_engines.py`](companion_engines.py) | החבילה שלצידו: כמה קטעים סומנו, ואיזה מנוע הציע כל אחד |
-| [`test_rank.py`](test_rank.py) | מודל על השאלות ש־[`../../../build_collection_pairs.py`](../../../build_collection_pairs.py) השאיר בחוץ: המקום של השורה הנכונה בין שורות של אותם ספרים, והשוואה בין שני מודלים |
+| [`test_rank.py`](test_rank.py) | מודל על השאלות ש־[`../../../build_collection_pairs.py`](../../../build_collection_pairs.py) השאיר בחוץ: המקום של השורה הנכונה בין שורות של אותם ספרים, והשוואה בין שני מודלים. `--vectors` שומר את הווקטורים, ו־`--fuse` מדרג לפי שילוב של שני מודלים ([`../../results-berel.md`](../../results-berel.md)). עד 2026-11-29 ספר מעט מדי ראשונות ([`../../results-collection.md`](../../results-collection.md), התיקון) |
 
 </div>

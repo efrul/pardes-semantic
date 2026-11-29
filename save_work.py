@@ -96,7 +96,8 @@ def save(paths: list[Path], prefix: str, message: str) -> None:
     kept = {r.split("\t", 1)[0]: r for r in rows}
     stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
     for p in paths:
-        name = prefix + p.name
+        # Kaggle drops a "+" from a file's name: "a+b.json" and "ab.json" would be one path, and its versions refused
+        name = (prefix + p.name).replace("+", "")
         target = MIRROR / name
         if target.exists():
             target.unlink()
