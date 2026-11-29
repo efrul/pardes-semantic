@@ -52,7 +52,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build" / "kaggle"
 STAGES = ("train", "tune", "distill", "embed", "int8", "pool", "patch")
-CODE = ["*.py", "pardes_semantic/*.py", "NOTICE.md"]
+CODE = ["*.py", "pardes_semantic/*.py", "NOTICE.md", "eval-pool/probes/collection/test_rank.py"]   # the last: --tests
 
 # The script Kaggle runs: unpacks the code, installs what Kaggle's image lacks, runs the stage
 TEMPLATE = r'''
@@ -233,7 +233,7 @@ elif STAGE == "pool":
 
     def source_of(name, kernel=None):
         return released if name == "student" and released and not kernel else find_input(stages[name], name, kernel)
-    runs = {}
+    runs, sources = {}, {}   # sources: the local models and their --dims, which the held-out tests rank too (--tests)
     for spec in OPTIONS["models"].split(","):
         # "tune2/tuned@merge+strip": the model, in the output of a kernel run under another name (--as), its lines
         # embedded otherwise (pool_rank.py); "+d384": its first 384 dimensions ranked too (pool_rank.py --dims)
@@ -263,14 +263,16 @@ elif STAGE == "pool":
                 context = next((x for x in parts if x != "strip"), None)
                 flags = (f" --short-context {context}" if context else "") + (" --strip-number" if "strip" in parts else "")
                 runs[label] = f"--source {source_of(name, kernel)}{flags}{cut}"
+                sources[label] = (source_of(name, kernel), dims)
             else:
                 runs[label] = f"--source {source_of(name, kernel)}{cut}"
+                sources[label] = (source_of(name, kernel), dims)
         except SystemExit as e:
             print(f"Not ranked: {spec}: {e}", flush=True)
     spec = find_data("pool.json")
-    if not spec:
+    if not spec and not OPTIONS.get("tests"):
         raise SystemExit("No pool.json: attach the stage's private dataset")
-    for name, src in runs.items():
+    for name, src in runs.items() if spec else ():
         # The stage's --hours bound it, as the weekly quota's check counts on them: no model is begun in its last half hour
         if time.time() > DEADLINE - 1800:
             print(f"Not ranked: {name}, the stage's --hours are spent", flush=True)
@@ -291,6 +293,24 @@ elif STAGE == "pool":
                        f"--out {OUT}/ranks-{name}-{reranker.split('/')[-1].lower()}.json")
                 except subprocess.CalledProcessError as e:
                     print(f"RERANK {reranker} FAILED: {e}", flush=True)
+    # --tests: held-out tests (build_collection_pairs.py's -test.jsonl and test_rank.py's -cands.json beside it), each
+    # model's places and vectors in them (test_rank.py --vectors), written beside a copy of each test in tests/
+    if OPTIONS.get("tests"):
+        os.makedirs(f"{OUT}/tests", exist_ok=True)
+        for test in OPTIONS["tests"]:
+            for name in (test, test.replace(".jsonl", "-cands.json")):
+                sh(f"cp {find_data(name)} {OUT}/tests/{name}")
+        for name, (src, dims) in sources.items():
+            for test in OPTIONS["tests"]:
+                if time.time() > DEADLINE - 1800:
+                    print(f"Not ranked: {name} on {test}, the stage's --hours are spent", flush=True)
+                    continue
+                cut = f" --dims {','.join(dims)}" if dims else ""
+                try:
+                    sh(f"python eval-pool/probes/collection/test_rank.py {src} {name} --vectors --test {OUT}/tests/{test} "
+                       f"--db {TMP}/library/seforim.db --device cuda --dtype float16{cut}")
+                except subprocess.CalledProcessError as e:
+                    print(f"TEST {name} on {test} FAILED: {e}", flush=True)
 elif STAGE == "patch":
     # The library's lines that merging the short lines changes (embed_corpus.py --short-merge --changed-only), embedded
     # with a model released by this repository, as int8: an index's other vectors are kept (merge_vectors.py)
@@ -417,7 +437,8 @@ def push(stage: str, opts: argparse.Namespace) -> None:
                "strip_number": opts.strip_number, "more": [f.name for f in opts.more] if stage in ("tune", "distill") else [],
                "questions": [f.name for f in opts.questions], "negatives": opts.negatives, "start": opts.start, "start_hub": opts.start_hub,
                "lr": opts.lr, "matryoshka": opts.matryoshka, "kernels": kernels, "kernel": name,
-               "teachers": opts.teachers.split(",") if opts.teachers else [], "student_from": opts.student_from}
+               "teachers": opts.teachers.split(",") if opts.teachers else [], "student_from": opts.student_from,
+               "tests": [f.name for f in opts.tests]}
     data = {}
     datasets = []
     if stage == "train" and opts.train_pairs:
@@ -445,11 +466,17 @@ def push(stage: str, opts: argparse.Namespace) -> None:
     if stage == "patch" and not (opts.model_release and opts.release):
         sys.exit("patch needs --model-release (a model's release tag here, e.g. student-695cbe2) and --release")
     if stage == "pool":
-        if not opts.spec or not opts.release:
-            sys.exit("pool needs --spec (eval-pool/pool_spec.py's json) and --release (the evaluations' release)")
+        if not (opts.spec or opts.tests) or not opts.release:
+            sys.exit("pool needs --spec (eval-pool/pool_spec.py's json) or --tests, and --release (the evaluations' release)")
         # With crfh1672's 422 searches and the feedback's the script was 1,065 KB, which Kaggle refuses (400; 961 KB
-        # passed): the searches travel as a private dataset, as distill's do
-        datasets.append(upload(name, {"pool.json": opts.spec}, opts.dry_run))
+        # passed): the searches travel as a private dataset, as distill's do, and so do the held-out tests (--tests)
+        files = {"pool.json": opts.spec} if opts.spec else {}
+        for test in opts.tests:
+            cands = test.with_name(f"{test.stem}-cands.json")
+            if not cands.exists():
+                sys.exit(f"{cands}: no candidates beside {test} (test_rank.py chooses them once, on the CPU's first run)")
+            files |= {test.name: test, cands.name: cands}
+        datasets.append(upload(name, files, opts.dry_run))
     script = TEMPLATE.replace("__STAGE__", repr(stage)).replace("__OPTIONS__", repr(json.dumps(options))) \
         .replace("__BUNDLE__", repr(bundle(data)))
     d = BUILD / name
@@ -537,6 +564,9 @@ def main() -> None:
     ap.add_argument("--more", type=Path, action="append", default=[],
                     help="tune, distill --rank: more pairs (build_chavruta_pairs.py's jsonl), as they are; repeatable")
     ap.add_argument("--spec", type=Path, help="pool: eval-pool/pool_spec.py's searches")
+    ap.add_argument("--tests", type=Path, action="append", default=[],
+                    help="pool: held-out tests (build_collection_pairs.py's -test.jsonl, test_rank.py's -cands.json beside "
+                         "it) ranked by each model of --models too, on the GPU (test_rank.py --vectors); repeatable")
     ap.add_argument("--models", default="base,teacher,student,tuned",
                     help="pool: the models to rank by, each <stage's model>, <kernel>/<model> (--as) and @<lines' "
                          "mode>, e.g. tune3/tuned@merge+strip; +d384 or @d384: its first 384 dimensions too; "

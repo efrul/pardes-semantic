@@ -13,6 +13,9 @@ another test build_collection_pairs.py kept out (micropedia's, of the second run
 of the lines and the questions too (<test>-<name>-vectors.npz); --fuse ranks by two or more models' cosines,
 weighted and summed (eval-pool/probes/fuse_ranks.py --raw), from their vectors, as one model named by --as. --dims 384:
 also the vectors' first 384 dimensions, renormalized (a model trained with Matryoshka), as the model <name>-d384.
+--device cuda --dtype float16 --db <seforim.db>: on a GPU, as kaggle_run.py's pool stage runs it (--tests), whose
+candidates are chosen here first: --cands-only writes the -cands.json and stops (--others: how many lines of the kept
+lines' books beside them).
 """
 import argparse, collections, json, math, random, sqlite3, sys, time
 from pathlib import Path
@@ -57,6 +60,10 @@ def main() -> None:
     ap.add_argument("--as", dest="as_", help="--fuse: the name of the fused model")
     ap.add_argument("--dims", help="comma separated: also the ranking by the vectors' first N dimensions, renormalized, "
                                    "as <name>-d<N>")
+    ap.add_argument("--db", type=Path, default=Path("build/library/seforim.db"))
+    ap.add_argument("--cands-only", action="store_true", help="choose the test's candidates (-cands.json) and stop")
+    ap.add_argument("--device", default="cpu")
+    ap.add_argument("--dtype", default="float32")
     args = ap.parse_args()
     cands = args.test.with_name(f"{args.test.stem}-cands.json")
     if args.compare:
@@ -94,7 +101,7 @@ def main() -> None:
     from pardes_semantic.clean import clean
     torch.set_num_threads(4)
     test = [json.loads(line) for line in args.test.open(encoding="utf-8")]
-    con = sqlite3.connect("file:build/library/seforim.db?mode=ro", uri=True)
+    con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     if cands.exists():
         ids = json.loads(cands.read_text())
     else:
@@ -114,6 +121,9 @@ def main() -> None:
             others.update(rng.sample(rows, min(len(rows), round(args.others * n / len(kept)) + 1)))
         ids = sorted(set(kept) | others)
         cands.write_text(json.dumps(ids))
+    if args.cands_only:
+        print(f"{len(ids)} candidates -> {cands}")
+        return
     texts = {}
     for i in range(0, len(ids), 900):
         chunk = ids[i:i + 900]
@@ -121,7 +131,7 @@ def main() -> None:
             t = strip_number(clean(content or ""))
             if len(t.split()) >= MIN_WORDS:
                 texts[lid] = m.DOCUMENT_PREFIX + t
-    loaded = m.load("cpu", torch.float32, args.model)
+    loaded = m.load(args.device, getattr(torch, args.dtype), args.model)
     t0 = time.time()
     vec = pool_rank.embed_docs(loaded, texts, 8192)
     print(len(vec), "lines embedded in", round((time.time() - t0) / 60, 1), "min", flush=True)

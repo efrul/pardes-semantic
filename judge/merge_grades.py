@@ -8,7 +8,8 @@ A judge writes two files a batch (INSTRUCTIONS.md): grades (qid, lineId, grade, 
 the search by its number. --hand gives the same two files of the searches judged by hand: they are the check searches
 that make_batches.py puts in every batch, so their grades come from --hand only, and what the judges gave them is
 measured with agree.py and left out here. A row that is not a grade (a line id or a grade that is not a number, a
-status that is not one of the four) is counted and skipped.
+status that is not one of the four) is counted and skipped. --prefix k: the searches of pick_searches.py's draw with
+that letter (k-0001, the draw of 2026-11-29), into their own folder (--out judge/k).
 """
 
 import argparse
@@ -32,6 +33,7 @@ def main() -> None:
     ap.add_argument("--grades", type=Path, nargs="+", required=True)
     ap.add_argument("--notes", type=Path, nargs="+", required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--prefix", default="j", help="the ids' letter of the draw (pick_searches.py --prefix)")
     args = ap.parse_args()
 
     grades, status, skipped = {}, {}, Counter()
@@ -64,11 +66,11 @@ def main() -> None:
     with (args.out / "grades.tsv").open("w", encoding="utf-8") as f:
         f.write("qid\tlineId\tgrade\tfrom\tjudge\n")
         for (search, line), (grade, source, judge) in sorted(grades.items(), key=lambda kv: (kv[0][0], kv[1][1] != "page", kv[0][1])):
-            f.write(f"{qid(search)}\t{line}\t{grade}\t{source}\t{judge}\n")
+            f.write(f"{qid(search, args.prefix)}\t{line}\t{grade}\t{source}\t{judge}\n")
     with (args.out / "status.tsv").open("w", encoding="utf-8") as f:
         f.write("qid\tstatus\tjudge\n")
         for search, (state, judge) in sorted(status.items()):
-            f.write(f"{qid(search)}\t{state}\t{judge}\n")
+            f.write(f"{qid(search, args.prefix)}\t{state}\t{judge}\n")
     print(f"{len(status)} searches: {dict(Counter(s for s, _ in status.values()))}")
     print(f"{len(grades)} grades: {dict(sorted(Counter(g for g, _, _ in grades.values()).items()))}, "
           f"{sum(s == 'knowledge' for _, s, _ in grades.values())} of lines added from knowledge")

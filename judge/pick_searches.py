@@ -8,10 +8,15 @@ searches as eval-100/harness/Eval.kt reads them (id, group, query, expected), nu
 and key.tsv, each search's id in this repository's grades.tsv (j-0001 is search 1) beside its query. A grade names a
 search only by that id: the key stays with the feedback's download, and the numbers hold only for the download it was
 drawn from.
+
+A second draw (2026-11-29) gives its searches another letter (--prefix k: k-0001), so that no id names two searches,
+and leaves out the searches judged already, by their words (--exclude: a key.tsv, a queries.tsv, or a pool spec whose
+searches it reads).
 """
 
 import argparse
 import csv
+import json
 import random
 from pathlib import Path
 
@@ -24,8 +29,15 @@ def rows(path: Path) -> list[dict]:
     return list(csv.DictReader(path.open(encoding="utf-8"), delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
-def qid(number: int) -> str:
-    return f"j-{number:04d}"
+def qid(number: int, prefix: str = "j") -> str:
+    return f"{prefix}-{number:04d}"
+
+
+def queries_of(path: Path) -> set[str]:
+    """The searches' words in a key.tsv or queries.tsv (a "query" column), or in a pool spec (searches[].query)."""
+    if path.suffix == ".json":
+        return {s["query"].strip() for s in json.loads(path.read_text("utf-8"))["searches"]}
+    return {(r.get("query") or "").strip() for r in rows(path)}
 
 
 def main() -> None:
@@ -34,6 +46,9 @@ def main() -> None:
     ap.add_argument("--graded", type=Path, required=True, help="feedback/collect.py's queries.tsv: the searches users graded")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seed", type=int, default=5785)
+    ap.add_argument("--prefix", default="j", help="the ids' letter: j for the draw of 2026-11-21, k for the next")
+    ap.add_argument("--exclude", type=Path, action="append", default=[],
+                    help="searches judged already: a key.tsv, a queries.tsv or a pool spec; repeatable")
     args = ap.parse_args()
 
     # A row whose columns a tab in the query shifted has no time in its place
@@ -42,7 +57,8 @@ def main() -> None:
     evaluated = {(r.get("query") or "").strip() for path in EVALUATIONS for r in rows(ROOT / path)}
     scoped = {r["query"] for r in history if r["bookId"] or r["categoryId"] or r["tocId"]}
     own = {r["query"] for r in history if (r["source"] or "pardes") == "pardes"}
-    picked = sorted(own - graded - evaluated - scoped)
+    judged = set().union(*(queries_of(path) for path in args.exclude))
+    picked = sorted(own - graded - evaluated - scoped - judged)
     picked = [q for q in picked if WORDS[0] <= len(q.split()) <= WORDS[1] and "\t" not in q and '"' not in q]
     random.Random(args.seed).shuffle(picked)
 
@@ -54,7 +70,7 @@ def main() -> None:
     with (args.out / "key.tsv").open("w", encoding="utf-8") as f:
         f.write("qid\tquery\n")
         for number, query in enumerate(picked, 1):
-            f.write(f"{qid(number)}\t{query}\n")
+            f.write(f"{qid(number, args.prefix)}\t{query}\n")
     print(f"{len(own)} searches of Pardes; {len(picked)} to judge -> {args.out / 'queries.tsv'}, {args.out / 'key.tsv'}")
 
 

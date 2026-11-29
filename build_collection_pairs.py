@@ -6,6 +6,7 @@ asking ("מה הדין..."), which the links' pairs lack, and each points at a l
         [--take qa=40000,topics=10000] [--test 3000] [--hold pool.json ...] [--seed 5811]
         [--keep-test build/train/collection-pairs-test.jsonl]    # pairs of another file, the first run's test kept out
         [--avoid-in-test build/train/collection-pairs.jsonl]     # and its test clear of the lines the first run learns
+        [--avoid-texts build/seen/*/*.jsonl]                     # and of every text these files hold
 
 The files themselves are not in this repository and are not passed on (CLAUDE.md): they are read from --dir, and what
 this writes stays under build/. Only the two files the user chose are read by default (2026-11-24): the questions with
@@ -20,6 +21,11 @@ crfh1672/search-queries' tractates, none an evaluation judges or targets, nor li
 dev question's target, no copy of a held book's line; and with --hold, no line a pool's searches rank (the judged
 searches, the feedback). --test keeps that many pairs out, whole: their lines, the lines near them and their queries
 are not learnt from, and they are written beside --out (-test.jsonl) to measure a model on questions it did not see.
+
+--avoid-texts: pair files of any kind (the links', the questions', Chavruta's: anchor, positive, negatives) whose texts
+no test pair may hold, its line nor its query, compared by their first words without points, accents and a line's
+number: a test clear of every line a training saw, whatever the file names it by (the encyclopedia's test, 2026-11-29,
+for measuring only: the user allowed no learning from that file).
 """
 
 import argparse
@@ -36,6 +42,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "train-v2"))
 from build_pairs import DEV_BATCHES, read_tsv  # noqa: E402
 from build_train_pairs import MAX_PASSAGE_WORDS, MIN_WORDS, benchmark_held  # noqa: E402
+from embed_corpus import strip_number  # noqa: E402
 from pardes_semantic.clean import clean  # noqa: E402
 from sample_targets import NEAR, held_book_texts, held_out, neighbors, outside_set_books  # noqa: E402
 
@@ -62,6 +69,26 @@ def ref_key(ref: str | None) -> str:
 
 def plain(text: str) -> str:
     return " ".join(MARKS.sub("", text or "").replace("־", " ").split())
+
+
+def text_key(text: str, words: int = 30) -> str:
+    """A text compared by its first [words] words, cleaned, without points, accents and a line's number at its start: a
+    line and a pair's truncated passage of it give one key."""
+    return " ".join(plain(strip_number(clean(text or ""))).split()[:words])
+
+
+def texts_of(paths) -> set[str]:
+    """The keys of every text the pair files [paths] hold: anchors, positives and negatives."""
+    keys = set()
+    for path in paths:
+        with path.open(encoding="utf-8") as f:
+            for raw in f:
+                pair = json.loads(raw)
+                for t in [pair.get("anchor"), pair.get("positive")] + list(pair.get("negatives") or []):
+                    if isinstance(t, str) and t.strip():
+                        keys.add(text_key(t))
+    keys.discard("")
+    return keys
 
 
 class Guard:
@@ -120,6 +147,8 @@ def main() -> None:
                     help="an earlier run's -test.jsonl: its queries, its lines and the lines near them stay out; repeatable")
     ap.add_argument("--avoid-in-test", type=Path, action="append", default=[],
                     help="pairs another run learns: no line of them, nor one near, is a test pair here; repeatable")
+    ap.add_argument("--avoid-texts", type=Path, action="append", default=[],
+                    help="pair files of any kind: no test pair holds a text of theirs, as its line or its query; repeatable")
     ap.add_argument("--seed", type=int, default=5811)
     args = ap.parse_args()
     rng = random.Random(args.seed)
@@ -145,6 +174,9 @@ def main() -> None:
 
     kept_queries, kept_lines, kept_near = near_of(args.keep_test)   # an earlier run's test: out of these pairs too
     _, _, learnt_near = near_of(args.avoid_in_test)                  # pairs learnt elsewhere: out of this test
+    seen = texts_of(args.avoid_texts)                                # every text a training read: out of this test
+    if args.avoid_texts:
+        print(f"{len(seen)} texts of {len(args.avoid_texts)} training files kept out of the test", file=sys.stderr)
 
     def line(lid):
         return con.execute("SELECT bookId, lineIndex, heRef, content FROM line WHERE id = ?", (lid,)).fetchone()
@@ -188,7 +220,7 @@ def main() -> None:
                 if len(passage.split()) < MIN_WORDS:
                     why["a line too short"] += 1
                     continue
-                rows.append((query, lid, row[0], row[1], passage))
+                rows.append((query, lid, row[0], row[1], passage, text_key(row[3]) in seen or text_key(query) in seen))
         usable[name] = rows
         print(f"{name}: {len(rows)} usable rows", file=sys.stderr)
     print("left out: " + ", ".join(f"{k} {v}" for k, v in why.most_common()), file=sys.stderr)
@@ -199,9 +231,9 @@ def main() -> None:
     total = sum(take.values())
     test, test_queries, test_lines, test_near = [], set(), set(), set()
     quota = {name: round(args.test * n / total) for name, n in take.items()}
-    for name, (query, lid, book, index, passage) in everything:
+    for name, (query, lid, book, index, passage, read) in everything:
         if (quota[name] <= 0 or query in test_queries or lid in test_lines or (book, index) in test_near
-                or (book, index) in learnt_near):
+                or (book, index) in learnt_near or read):
             continue
         quota[name] -= 1
         test.append({"anchor": query, "line": lid, "type": FILES[name][1]})
@@ -212,7 +244,7 @@ def main() -> None:
     pairs, used = [], set()
     for name, rows in usable.items():
         by_line = defaultdict(list)
-        for query, lid, book, index, passage in rows:
+        for query, lid, book, index, passage, _ in rows:
             if query in test_queries or query in used or (book, index) in test_near:
                 continue
             by_line[lid].append((query, passage))
