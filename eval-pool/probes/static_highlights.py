@@ -254,6 +254,7 @@ def cmd_agree(args):
     static_vectors = unit(np.stack([table[x].mean(axis=0) if x else np.zeros(table.shape[1], np.float32) for x in piece_ids]))
     static_time = time.time() - t0
     from pardes_semantic.clean import clean
+    margins = []                                   # per line: the table's margin of its first over its second, agreed
     agree = words_agree = first_agree = 0
     within = {2: 0, 3: 0}                          # tune14's passage among the table's first two, three
     narrowed = {2: 0, 3: 0}                        # the passages tune14 would read after the table narrowed them
@@ -264,9 +265,13 @@ def cmd_agree(args):
         mv, sv = model_vectors[k:k + n], static_vectors[k:k + n]
         chosen = int(np.argmax(mv @ q))
         agree += int(np.argmax(sv @ q)) == chosen
+        order = np.argsort(-(sv @ q))
         for top in within:
-            within[top] += chosen in np.argsort(-(sv @ q))[:top]
+            within[top] += chosen in order[:top]
             narrowed[top] += min(top, n)
+        static_scores = sv @ q
+        margins.append((float(static_scores[order[0]] - static_scores[order[1]]), int(order[0]) == chosen,
+                        chosen in order[:3], min(3, n)))
         qwords = {w for w in clean(searches[qi]["query"]).split() if len(w) > 1}
         overlap = [len(qwords & set(clean(t).split())) for t in texts[k:k + n]]
         words_agree += int(np.argmax(overlap)) == chosen
@@ -280,6 +285,15 @@ def cmd_agree(args):
         print(f"  tune14's passage among the table's first {top}: {within[top]} ({100 * within[top] / total:.1f}%), "
               f"so that tune14 reads {narrowed[top]} passages instead of {len(texts)}")
     print(f"  {len(texts)} passages: tune14 {model_time:.1f} s, the table {static_time:.2f} s (this machine, 4 CPUs)")
+    # The table decides alone where its first passage leads its second by a margin; tune14 picks among its first three
+    # in the other lines
+    print("  margin: lines the table decides alone (agreeing there) | all lines agreeing | passages tune14 reads")
+    for t in (0.0, 0.01, 0.02, 0.03, 0.04, 0.06, 0.08, 1.0):
+        alone = [m for m in margins if m[0] >= t]
+        rest = [m for m in margins if m[0] < t]
+        agreed = sum(m[1] for m in alone) + sum(m[2] for m in rest)
+        print(f"  {t:.2f}: {len(alone)} ({100 * len(alone) / total:.0f}%, agreeing {100 * sum(m[1] for m in alone) / max(1, len(alone)):.0f}%) | "
+              f"{100 * agreed / total:.1f}% | {sum(m[3] for m in rest)} of {len(texts)}")
 
 
 def main():
