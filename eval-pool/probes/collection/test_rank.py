@@ -10,7 +10,7 @@ are the same for every model: the kept lines, and lines drawn from their books, 
 (a neighbour may answer too). Writes <test>-<name>.npz beside the test (build/train/collection-pairs-test-<name>.npz),
 the place of each question's line; --compare pairs two models question by question, against twice the noise. --test:
 another test build_collection_pairs.py kept out (micropedia's, of the second run). --vectors keeps the model's vectors
-of the lines and the questions too (<test>-<name>-vectors.npz, float16); --fuse ranks by two or more models' cosines,
+of the lines and the questions too (<test>-<name>-vectors.npz); --fuse ranks by two or more models' cosines,
 weighted and summed (eval-pool/probes/fuse_ranks.py --raw), from their vectors, as one model named by --as.
 """
 import argparse, collections, json, math, random, sqlite3, sys, time
@@ -124,13 +124,17 @@ def main() -> None:
     print(len(vec), "lines embedded in", round((time.time() - t0) / 60, 1), "min", flush=True)
     docs = sorted(vec); M = np.stack([vec[d] for d in docs]); pos = {d: k for k, d in enumerate(docs)}
     test = [t for t in test if t["line"] in pos]
-    Q = pool_rank.embed_queries(loaded, [m.QUERY_PREFIX + t["anchor"] for t in test])
-    place = np.array([int((M @ q > M[pos[t["line"]]] @ q).sum()) + 1 for t, q in zip(test, Q)])
+    Q = np.asarray(pool_rank.embed_queries(loaded, [m.QUERY_PREFIX + t["anchor"] for t in test]), dtype=np.float32)
+    # One product for every score, the question's own line's included: compared with its own dot product, computed
+    # apart, a line's score in M @ q was larger than itself in about a quarter of the questions (until 2026-11-29),
+    # which put it second where it was first
+    score = M @ Q.T
+    true = score[np.array([pos[t["line"]] for t in test]), np.arange(len(test))]
+    place = (score > true[None, :]).sum(0) + 1
     kinds = [t["type"] for t in test]
     np.savez(result(args.test, args.name), place=place, type=np.array(kinds), line=np.array([t["line"] for t in test]))
     if args.vectors:
-        np.savez(vectors(args.test, args.name), docs=np.array(docs), lines=np.array([t["line"] for t in test]),
-                 M=M.astype(np.float16), Q=np.asarray(Q).astype(np.float16))
+        np.savez(vectors(args.test, args.name), docs=np.array(docs), lines=np.array([t["line"] for t in test]), M=M, Q=Q)
     report(f"{args.name}, among {len(docs)} lines", place, kinds)
 
 
