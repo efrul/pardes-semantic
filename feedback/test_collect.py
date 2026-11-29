@@ -1,6 +1,6 @@
 """collect.py's write_daf against packages whose tractate is not a plain name, which must not name a file elsewhere,
 what it makes of the searches and the grades of other apps that a package may hold, the rows it keeps once, the site's
-download that names no sender, and the day --eval-until counts by:
+download that names no sender, the inbox read as it (--one-sender), and the day --eval-until counts by:
 
     python feedback/test_collect.py      (or pytest)
 """
@@ -150,6 +150,23 @@ def test_the_sites_download_names_no_sender():
     assert senders == {HIDDEN: 2}
     assert [(g["sender"], g["gradedAt"]) for g in grades] == [(HIDDEN, 100), (HIDDEN, 200)]
     assert [h["sender"] for h in history] == [HIDDEN]
+
+
+def test_one_sender_reads_the_inbox_as_the_sites_download():
+    other = "99999999-2222-3333-4444-555555555555"
+    grade = {"search": "k", "query": "q", "lineId": 5, "bookId": 1, "grade": 3, "rank": 0, "gradedAt": 100}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Two senders' packages in the inbox, as fetch.py writes them: the same search graded by both
+        (root / "pardes-feedback-a-s1.json").write_text(json.dumps(package(grades=[grade])), "utf-8")
+        (root / "pardes-feedback-b-s2.json").write_text(
+            json.dumps({**package(grades=[dict(grade, grade=0, gradedAt=200)]), "sender": other}), "utf-8")
+        grades, _, _, senders = read_packages([root], one_sender=True)
+    assert senders == {SENDER: 1, other: 1}
+    assert [(g["sender"], g["grade"]) for g in grades] == [(HIDDEN, 3), (HIDDEN, 0)]
+    # One search, as in the download: the newer grade is kept
+    kept = newest(grades, key=lambda r: (r["sender"], r["searchKey"], r["lineId"]), time="gradedAt")
+    assert [(g["sender"], g["grade"]) for g in kept] == [(HIDDEN, 0)]
 
 
 def test_graded_by_a_day_in_utc():

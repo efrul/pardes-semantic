@@ -7,12 +7,15 @@ files, or folders of them), or both:
     python collect.py --packages inbox/ --db seforim.db --out build/feedback
     python collect.py --packages pardes-feedback-2026-11-07.json --db seforim.db --out build/feedback   # the admin page's download
     python collect.py --packages pardes-feedback-2026-11-19.json --db seforim.db --out build/feedback --eval-until 2026-11-07
+    python collect.py --packages inbox/ --db seforim.db --out build/feedback --one-sender   # as the site's download
 
 A package holds what was new since its sender's previous one; a line graded again keeps its newest grade, each sender's
 own (the senders' searches stay apart, and a query is on the same side of the evaluation for all of them). A grade or a
 search two senders sent alike counts once: one user database, synced to two computers, is sent under two sender ids.
 The site's download names no sender (feedback-service's app.js leaves them out), so its packages are all one sender's,
-HIDDEN: a line two users graded in the same search keeps the newer grade.
+HIDDEN: a line two users graded in the same search keeps the newer grade. --one-sender reads every package so, the
+inbox's too: the searches' ids are then the download's, as those of the pool's feedback searches (eval-pool's pool.json
+of 2026-11-23), which the inbox's own ids (its senders') do not find.
 
 The searches are the users' and the lines' text the library's, so everything is written outside the repository:
 - queries.tsv: qid, query, its scope (categoryId, bookId, tocId, extended), the model it ran with, when it was graded,
@@ -127,9 +130,10 @@ def once(rows: list[dict], fields: tuple[str, ...]) -> list[dict]:
     return kept
 
 
-def read_packages(paths: list[Path]) -> tuple[list[dict], list[dict], list[tuple[str, dict]], Counter]:
-    """The grades, the searches and the daf reviews of the packages in [paths], each with its sender, and how many
-    packages each sender sent."""
+def read_packages(paths: list[Path], one_sender: bool = False) -> tuple[list[dict], list[dict], list[tuple[str, dict]],
+                                                                       Counter]:
+    """The grades, the searches and the daf reviews of the packages in [paths], each with its sender (HIDDEN for all
+    with [one_sender], as the site's download), and how many packages each sender sent."""
     grades, history, daf, senders = [], [], [], Counter()
     for file in package_files(paths):
         try:
@@ -142,8 +146,8 @@ def read_packages(paths: list[Path]) -> tuple[list[dict], list[dict], list[tuple
                     or not package.get("sender"):
                 print(f"{file}: not a feedback package of Pardes (format 1)", file=sys.stderr)
                 continue
-            sender = package["sender"]
-            senders[sender] += 1
+            senders[package["sender"]] += 1
+            sender = HIDDEN if one_sender else package["sender"]
             for g in package.get("grades", []):
                 grades.append({"searchKey": g["search"], "query": g["query"], "lineId": g["lineId"],
                                "bookId": g["bookId"], "grade": g["grade"], "rank": g["rank"],
@@ -249,11 +253,14 @@ def main() -> None:
     ap.add_argument("--eval-share", type=float, default=0.2, help="the share of searches kept for the evaluation")
     ap.add_argument("--eval-until", help="YYYY-MM-DD: every search first graded by that day (UTC) in the evaluation too, "
                                          "whole: 2026-11-07 keeps run 3's feedback searches out of training")
+    ap.add_argument("--one-sender", action="store_true",
+                    help="every package one sender's (HIDDEN), as the site's download: the searches' ids of the pool's "
+                         "feedback searches")
     args = ap.parse_args()
     if not args.settings and not args.packages:
         ap.error("--settings, --packages or both")
     rows, history = read_feedback(args.settings) if args.settings else ([], [])
-    grades, sent, daf, senders = read_packages(args.packages)
+    grades, sent, daf, senders = read_packages(args.packages, args.one_sender)
     if args.packages:
         print(f"{sum(senders.values())} packages from {len(senders)} senders")
     con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
