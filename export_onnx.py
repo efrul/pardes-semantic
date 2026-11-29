@@ -25,6 +25,7 @@ import numpy as np
 import torch
 
 from pardes_semantic import model as m
+from pardes_semantic.bases import BASES, LICENSES, credit
 from pardes_semantic.clean import CLEANER_ID, clean
 from pardes_semantic.samples import EXTRA, PAIRS
 
@@ -229,6 +230,8 @@ def main() -> int:
     else:
         shutil.copy(dicta, out / "tokenizer.json")
     dicta_based = base == m.MODEL_ID
+    # A base whose licence is checked (pardes_semantic/bases.py) is named with it; another, only as its own, to check
+    known = BASES.get(base)
 
     manifest = {
         "format": 1,
@@ -240,9 +243,8 @@ def main() -> int:
         # A local model is the Dicta one fine-tuned and/or distilled on the library's links (train_model.py), or
         # another family's model fine-tuned on them, whose licence is its own: to check before any release
         "derived": args.source is not None,
-        "license": "CC-BY-4.0" if dicta_based else "the base model's own",
-        "attribution": ("neodictabert-bilingual-embed by Dicta: The Israel Center for Text Analysis, CC BY 4.0; "
-                        if dicta_based else f"{base} by its authors, under its own licence; ")
+        "license": known["spdx"] if known else "the base model's own",
+        "attribution": (f"{credit(base)}; " if known else f"{base} by its authors, under its own licence; ")
                        + ("fine-tuned on the library's links, " if args.source else "")
                        + "converted to ONNX and quantized to int8 by Pardes",
         "onnx": int8.name,
@@ -262,6 +264,8 @@ def main() -> int:
     }
     (out / "pardes-model.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8")
     shutil.copy(Path(__file__).parent / "NOTICE.md", out / "NOTICE.md")
+    if known and known["copy"]:  # the licence's text, where it asks to travel with the model (Apache 2.0)
+        shutil.copy(LICENSES / known["copy"], out / f"LICENSE-{known['copy']}")
     (out / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
     if not args.keep_fp32:
         fp32.unlink()

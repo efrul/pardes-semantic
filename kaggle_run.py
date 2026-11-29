@@ -52,7 +52,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build" / "kaggle"
 STAGES = ("train", "tune", "distill", "embed", "int8", "pool", "patch", "joint")
-CODE = ["*.py", "pardes_semantic/*.py", "NOTICE.md", "eval-pool/probes/collection/test_rank.py"]   # the last: --tests
+CODE = ["*.py", "pardes_semantic/*.py", "NOTICE.md", "licenses/*.txt",
+        "eval-pool/probes/collection/test_rank.py"]   # the last: --tests
 
 # The script Kaggle runs: unpacks the code, installs what Kaggle's image lacks, runs the stage
 TEMPLATE = r'''

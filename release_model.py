@@ -29,6 +29,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from pardes_semantic.bases import BASES, DICTA, LICENSES  # noqa: E402  the bases' licences and credits
 from pardes_semantic.clean import CLEANER_ID  # noqa: E402
 
 # The model: its Kaggle stage, the folder of the stage's output, the folder in the zip, and its name on the release
@@ -39,22 +40,6 @@ KINDS = {
     "student-onnx": ("embed", "model-student", "pardes-model", "התלמיד ל־ONNX"),
 }
 
-# The models a released model can start from, by their name on the Hub: what the notes call them, their licence, the
-# text of the licence that travels with the model when the licence asks for a copy (Apache 2.0, §4a: in licenses/, and
-# in the zip as LICENSE-<file>), and, for a model of another family than Dicta's, what it is. A model's base is the
-# base_model of its model card, which sentence-transformers writes when a stage starts from the Hub (kaggle_run.py
-# --start-hub); a model trained from a folder of this pipeline has none, and is of Dicta's family when its weights are
-# NeoBERT's. A new base gets its licence's line in TRAINING_PLAN.md and its credit in NOTICE.md, then its entry here
-DICTA = "dicta-il/neodictabert-bilingual-embed"
-BASES = {
-    DICTA: {"name": "neodictabert-bilingual-embed", "licence": "CC BY 4.0",
-            "url": "https://creativecommons.org/licenses/by/4.0/", "copy": None, "about": None},
-    "dicta-il/BEREL_3.0": {"name": "BEREL_3.0", "licence": "Apache 2.0",
-                           "url": "https://www.apache.org/licenses/LICENSE-2.0", "copy": "Apache-2.0.txt",
-                           "about": "BEREL_3.0 של דיקטה, מודל שפה לעברית רבנית (Shmidman ואחרים, 2022, "
-                                    "arXiv:2208.01875)"},
-}
-LICENSES = HERE / "licenses"
 
 # Under GitHub's 2 GiB (2,147,483,648 bytes) per release file
 PART_BYTES = 2_000_000_000
