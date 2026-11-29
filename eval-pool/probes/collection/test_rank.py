@@ -3,12 +3,15 @@ lines of the same books.
 
     python eval-pool/probes/collection/test_rank.py <model dir> <name> [--others 20000] [--test <-test.jsonl>]
     python eval-pool/probes/collection/test_rank.py --compare <name> <name> [--test <-test.jsonl>]
+    python eval-pool/probes/collection/test_rank.py --fuse <name>@0.5 <name>@0.5 --as <name> [--test <-test.jsonl>]
 
 The candidates are chosen once for a test (beside it: build/train/collection-pairs-test-cands.json for the first) and
 are the same for every model: the kept lines, and lines drawn from their books, none within three lines of a kept line
 (a neighbour may answer too). Writes <test>-<name>.npz beside the test (build/train/collection-pairs-test-<name>.npz),
 the place of each question's line; --compare pairs two models question by question, against twice the noise. --test:
-another test build_collection_pairs.py kept out (micropedia's, of the second run).
+another test build_collection_pairs.py kept out (micropedia's, of the second run). --vectors keeps the model's vectors
+of the lines and the questions too (<test>-<name>-vectors.npz, float16); --fuse ranks by two or more models' cosines,
+weighted and summed (eval-pool/probes/fuse_ranks.py --raw), from their vectors, as one model named by --as.
 """
 import argparse, collections, json, math, random, sqlite3, sys, time
 from pathlib import Path
@@ -20,6 +23,10 @@ TEST = Path("build/train/collection-pairs-test.jsonl")
 
 def result(test: Path, name: str) -> Path:
     return test.with_name(f"{test.stem}-{name}.npz")
+
+
+def vectors(test: Path, name: str) -> Path:
+    return test.with_name(f"{test.stem}-{name}-vectors.npz")
 
 
 def places(test, name):
@@ -44,6 +51,9 @@ def main() -> None:
     ap.add_argument("--others", type=int, default=20000)
     ap.add_argument("--compare", nargs=2)
     ap.add_argument("--test", type=Path, default=TEST)
+    ap.add_argument("--vectors", action="store_true", help="keep the lines' and the questions' vectors")
+    ap.add_argument("--fuse", nargs="+", help="<name>@<weight> of models run with --vectors")
+    ap.add_argument("--as", dest="as_", help="--fuse: the name of the fused model")
     args = ap.parse_args()
     cands = args.test.with_name(f"{args.test.stem}-cands.json")
     if args.compare:
@@ -55,6 +65,23 @@ def main() -> None:
             bar = 2 * math.sqrt(x + y)
             verdict = "within the noise" if abs(x - y) <= bar else f"{a if x > y else b} better"
             print(f"{label}: only {a} {x}, only {b} {y}, bar {bar:.1f}: {verdict}")
+        return
+    if args.fuse:
+        parts = [(spec.partition("@")[0], float(spec.partition("@")[2] or 1)) for spec in args.fuse]
+        zs = [np.load(vectors(args.test, name)) for name, _ in parts]
+        docs, lines = zs[0]["docs"], zs[0]["lines"]
+        assert all((z["docs"] == docs).all() and (z["lines"] == lines).all() for z in zs), "not the same lines"
+        pos = {int(d): k for k, d in enumerate(docs)}
+        score = sum(w * (z["M"].astype(np.float32) @ z["Q"].astype(np.float32).T) for z, (_, w) in zip(zs, parts))
+        rows = np.array([pos[int(line)] for line in lines])
+        true = score[rows, np.arange(len(lines))]
+        place = (score > true[None, :]).sum(0) + 1
+        # The test's questions as the models' runs kept them: those whose line has a vector, in their order
+        kept = [row for row in map(json.loads, args.test.open(encoding="utf-8")) if row["line"] in pos]
+        assert [row["line"] for row in kept] == [int(line) for line in lines], "not the same questions"
+        kinds = [row["type"] for row in kept]
+        np.savez(result(args.test, args.as_), place=place, type=np.array(kinds), line=lines)
+        report(f"{args.as_} ({' + '.join(args.fuse)}), among {len(docs)} lines", place, kinds)
         return
     import torch
     sys.path[:0] = ["."]
@@ -101,6 +128,9 @@ def main() -> None:
     place = np.array([int((M @ q > M[pos[t["line"]]] @ q).sum()) + 1 for t, q in zip(test, Q)])
     kinds = [t["type"] for t in test]
     np.savez(result(args.test, args.name), place=place, type=np.array(kinds), line=np.array([t["line"] for t in test]))
+    if args.vectors:
+        np.savez(vectors(args.test, args.name), docs=np.array(docs), lines=np.array([t["line"] for t in test]),
+                 M=M.astype(np.float16), Q=np.asarray(Q).astype(np.float16))
     report(f"{args.name}, among {len(docs)} lines", place, kinds)
 
 
