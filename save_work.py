@@ -114,11 +114,13 @@ def save(paths: list[Path], prefix: str, message: str) -> None:
                                    "utf-8")
     meta = MIRROR / "dataset-metadata.json"
     meta.write_text('{"title": "%s", "id": "%s", "licenses": [{"name": "other"}]}\n' % (NAME, dataset()), "utf-8")
+    # A folder of the dataset (a .tar saved here, which Kaggle unpacks) goes up zipped, and Kaggle unpacks it again:
+    # the CLI skips folders by default, and the version of 2026-11-29 09:10 lost held-out-places-2026-11-29/ so
     try:
         if exists():
-            kaggle("datasets", "version", "-p", str(MIRROR), "-m", message or stamp, capture=True)
-        else:
-            kaggle("datasets", "create", "-p", str(MIRROR), capture=True)   # private, as every dataset of the account's
+            kaggle("datasets", "version", "-p", str(MIRROR), "-m", message or stamp, "--dir-mode", "zip", capture=True)
+        else:   # private, as every dataset of the account's
+            kaggle("datasets", "create", "-p", str(MIRROR), "--dir-mode", "zip", capture=True)
     finally:
         meta.unlink()
     for _ in range(90):

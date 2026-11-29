@@ -10,7 +10,8 @@ From two models' vectors of the test's lines and questions, three rankings besid
   index at 384 instead of 768);
 - the second model's first --dim dimensions, renormalized, fused with the first: what Matryoshka keeps, before training
   (a model not trained for it loses more).
-The PCA is fitted on the test's lines alone (documents, as the index holds them), and the questions projected by it.
+The PCA is fitted on the test's lines alone (documents, as the index holds them), and the questions projected by it;
+--fit <another -test.jsonl>: on that test's lines instead (the same models' vectors), so that no line it ranks fitted it.
 Writes each as test_rank.py's places (<test>-<name>.npz), for test_rank.py --compare: <first>+<second>,
 <first>+<second>-pca384 (the fusion's PCA), <first>+<second>pca384 and <first>+<second>d384. Prints numbers only.
 """
@@ -42,6 +43,7 @@ def main() -> None:
     ap.add_argument("second")
     ap.add_argument("--dim", type=int, default=384)
     ap.add_argument("--test", type=Path, default=TEST)
+    ap.add_argument("--fit", type=Path, help="fit the PCA on this other test's lines (its vectors of the two models)")
     args = ap.parse_args()
     a, b = (np.load(vectors(args.test, name)) for name in (args.first, args.second))
     assert (a["docs"] == b["docs"]).all() and (a["lines"] == b["lines"]).all(), "not the same lines"
@@ -64,16 +66,22 @@ def main() -> None:
     fused_q = np.concatenate([unit(Qa), unit(Qb)], axis=1) / np.sqrt(2)
     fusion = f"{args.first}+{args.second}"
     place(fused_m, fused_q, fusion)
-    comp, kept_share = pca(fused_m, args.dim)
+    # The lines the PCA is fitted on: this test's, or another's (--fit)
+    fit_a, fit_b = Ma, Mb
+    if args.fit:
+        fit_a, fit_b = (np.load(vectors(args.fit, name))["M"].astype(np.float32) for name in (args.first, args.second))
+        fusion += "-fit"
+        print(f"the PCA fitted on {len(fit_a)} lines of {args.fit.name}")
+    comp, kept_share = pca(np.concatenate([unit(fit_a), unit(fit_b)], axis=1) / np.sqrt(2), args.dim)
     print(f"the fusion's PCA to {args.dim} keeps {kept_share:.1%} of its variance (over the lines)")
     place(fused_m @ comp.T, fused_q @ comp.T, f"{fusion}-pca{args.dim}")
-    comp, kept_share = pca(unit(Mb), args.dim)
+    comp, kept_share = pca(unit(fit_b), args.dim)
     print(f"{args.second}'s PCA to {args.dim} keeps {kept_share:.1%} of its variance (over the lines)")
     for label, mb, qb in ((f"pca{args.dim}", unit(Mb) @ comp.T, unit(Qb) @ comp.T),
                           (f"d{args.dim}", Mb[:, :args.dim], Qb[:, :args.dim])):
         m = np.concatenate([unit(Ma), unit(mb)], axis=1) / np.sqrt(2)
         q = np.concatenate([unit(Qa), unit(qb)], axis=1) / np.sqrt(2)
-        place(m, q, f"{args.first}+{args.second}{label}")
+        place(m, q, f"{args.first}+{args.second}{label}{'-fit' if args.fit else ''}")
 
 
 if __name__ == "__main__":
