@@ -25,6 +25,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pardes_semantic.clean import clean  # noqa: E402
 
 
+def query_model(folder: Path, spec: dict):
+    """The query's normalized vector by one model (format 1): its prefix, the app's clean, its truncation."""
+    tok = Tokenizer.from_file(str(folder / spec["tokenizer"]))
+    tok.enable_truncation(spec["queryMaxTokens"])
+    sess = ort.InferenceSession(str(folder / spec["onnx"]), providers=["CPUExecutionProvider"])
+    names = {i.name for i in sess.get_inputs()}
+
+    def embed(text):
+        e = tok.encode(spec["queryPrefix"] + clean(text))
+        feed = {"input_ids": np.array([e.ids], dtype=np.int64),
+                "attention_mask": np.array([e.attention_mask], dtype=np.int64),
+                "token_type_ids": np.zeros((1, len(e.ids)), dtype=np.int64)}
+        v = sess.run([spec["output"]], {k: x for k, x in feed.items() if k in names})[0][0]
+        return v / np.linalg.norm(v)
+    return embed
+
+
+def query_embedder(model: Path):
+    """The query's normalized vector by a pack's query model, of one part or of two (format 2): each part's vector
+    normalized, joined with the square roots of the weights, projected, normalized."""
+    spec = json.loads((model / "pardes-model.json").read_text(encoding="utf-8"))
+    if spec.get("format", 1) < 2:
+        return query_model(model, spec)
+    parts = [query_model(model / name, json.loads((model / name / "pardes-model.json").read_text("utf-8")))
+             for name in spec["parts"]]
+    rows, cols = spec["projectionShape"]
+    projection = np.fromfile(model / spec["projection"], dtype="<f4").reshape(rows, cols)
+    weights = np.sqrt(np.asarray(spec["weights"], dtype=np.float32))
+
+    def embed(text):
+        v = projection @ np.concatenate([w * part(text) for w, part in zip(weights, parts)])
+        return v / np.linalg.norm(v)
+    return embed
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--spec", type=Path, required=True, help="pool_spec.py's pool.json")
@@ -39,37 +74,7 @@ def main() -> None:
     order = np.argsort(ids, kind="stable")
     sorted_ids = ids[order]
 
-    spec = json.loads((args.model / "pardes-model.json").read_text(encoding="utf-8"))
-
-    def query_model(folder: Path, spec: dict):
-        """The query's normalized vector by one model (format 1): its prefix, the app's clean, its truncation."""
-        tok = Tokenizer.from_file(str(folder / spec["tokenizer"]))
-        tok.enable_truncation(spec["queryMaxTokens"])
-        sess = ort.InferenceSession(str(folder / spec["onnx"]), providers=["CPUExecutionProvider"])
-        names = {i.name for i in sess.get_inputs()}
-
-        def embed(text):
-            e = tok.encode(spec["queryPrefix"] + clean(text))
-            feed = {"input_ids": np.array([e.ids], dtype=np.int64),
-                    "attention_mask": np.array([e.attention_mask], dtype=np.int64),
-                    "token_type_ids": np.zeros((1, len(e.ids)), dtype=np.int64)}
-            v = sess.run([spec["output"]], {k: x for k, x in feed.items() if k in names})[0][0]
-            return v / np.linalg.norm(v)
-        return embed
-
-    if spec.get("format", 1) >= 2:
-        # Two parts: each one's vector normalized, joined with the square roots of the weights, projected, normalized
-        parts = [query_model(args.model / name, json.loads((args.model / name / "pardes-model.json").read_text("utf-8")))
-                 for name in spec["parts"]]
-        rows, cols = spec["projectionShape"]
-        projection = np.fromfile(args.model / spec["projection"], dtype="<f4").reshape(rows, cols)
-        weights = np.sqrt(np.asarray(spec["weights"], dtype=np.float32))
-
-        def embed(text):
-            v = projection @ np.concatenate([w * part(text) for w, part in zip(weights, parts)])
-            return v / np.linalg.norm(v)
-    else:
-        embed = query_model(args.model, spec)
+    embed = query_embedder(args.model)
 
     ranks, total, missing = {}, 0, 0
     for s in searches:
