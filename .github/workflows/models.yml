@@ -9,7 +9,8 @@ name: Model release
 #   teacher       train's teacher: Dicta's model fine-tuned on the library's links
 # Its tag is <model>-<hash of its weights>, the hash in its id (pardes-model.json, the vector index), unless given.
 # A stage's newest run replaces its output on Kaggle: release a model before its stage runs again (or name the
-# version that made it).
+# version that made it). A stage run under another name (kaggle_run.py --as, e.g. berel1: tune started from BEREL) is
+# released from that kernel, given as kernel. The licence and credit are the model's base's (release_model.py, BASES).
 #
 # Secret: KAGGLE_API_TOKEN, an API token of the Kaggle account the kernels belong to (kaggle.com › Settings › API).
 # That account is never named here, in the log (masked) or in the files released (release_model.py rewrites a path
@@ -23,6 +24,10 @@ on:
         type: choice
         options: [student, student-onnx, tuned, teacher]
         default: student
+      kernel:
+        description: "The name the stage ran under (kaggle_run.py --as), e.g. berel1 (empty: the stage's own)"
+        type: string
+        default: ''
       version:
         description: "The stage's version on Kaggle (empty: its latest)"
         type: string
@@ -66,6 +71,7 @@ jobs:
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           MODEL: ${{ inputs.model }}
+          KERNEL_NAME: ${{ inputs.kernel }}
           VERSION: ${{ inputs.version }}
           NOTE: ${{ inputs.note }}
           TAG: ${{ inputs.tag }}
@@ -73,6 +79,7 @@ jobs:
           set -euo pipefail
           test -n "$KAGGLE_API_TOKEN" || { echo "::error::The secret KAGGLE_API_TOKEN is not set"; exit 1; }
           case "$VERSION" in *[!0-9]*) echo "::error::The version is a number"; exit 1 ;; esac
+          case "$KERNEL_NAME" in -*|*[!a-z0-9-]*) echo "::error::The kernel is a name of lowercase letters, digits and hyphens"; exit 1 ;; esac
           # A token pasted with a space or a line break around it
           KAGGLE_API_TOKEN="$(printf '%s' "$KAGGLE_API_TOKEN" | tr -d '[:space:]')"
           export KAGGLE_API_TOKEN
@@ -106,8 +113,9 @@ jobs:
           fi
           echo "::add-mask::$owner"
           read -r stage folder < <(python release_model.py --source-of "$MODEL")
+          kernel="${KERNEL_NAME:-$stage}"
           # Only the model's folder of the stage's output: not its vectors, its reports or its log
-          KERNEL="$owner/pardes-semantic-$stage${VERSION:+/$VERSION}" FOLDER="$folder" "$py" - <<'PY'
+          KERNEL="$owner/pardes-semantic-$kernel${VERSION:+/$VERSION}" FOLDER="$folder" "$py" - <<'PY'
           import os
           from kaggle import api
           files, _ = api.kernels_output(os.environ["KERNEL"], "dl", file_pattern=f"^{os.environ['FOLDER']}/",
@@ -115,10 +123,10 @@ jobs:
           print(f"{sum(not f.endswith('.log') for f in files)} files downloaded")
           PY
           rm -f dl/*.log
-          test -d "dl/$folder" || { echo "::error::The output of $stage has no $folder/"; exit 1; }
+          test -d "dl/$folder" || { echo "::error::The output of $kernel has no $folder/"; exit 1; }
           du -sh "dl/$folder"
           KAGGLE_OWNER="$owner" python release_model.py --model "$MODEL" --folder "dl/$folder" --out release \
-            --meta meta --version "$VERSION" --note "$NOTE" --tag "$TAG" \
+            --meta meta --version "$VERSION" --kernel "$KERNEL_NAME" --note "$NOTE" --tag "$TAG" \
             --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
           rm -rf dl
           ls -l release

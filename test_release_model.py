@@ -1,5 +1,5 @@
 """release_model.py on small made-up model folders: the id the app checks, the shape, the account kept out, the zip
-and its parts, the notes.
+and its parts, the notes, and the licence of the model's base.
 
     python test_release_model.py      (or pytest)
 """
@@ -20,13 +20,15 @@ OWNER = "someone"
 
 
 def st_model(root: Path, name: str = "student") -> Path:
-    """A sentence-transformers folder as distill_model.py saves one: a 7-layer model projected to 384 dims."""
+    """A sentence-transformers folder as distill_model.py saves one: a 7-layer model of Dicta's (NeoBERT) projected to
+    384 dims."""
     d = root / name
     (d / "1_Pooling").mkdir(parents=True)
     (d / "2_Dense").mkdir()
     (d / "model.safetensors").write_bytes(os.urandom(3000))
     (d / "2_Dense" / "model.safetensors").write_bytes(os.urandom(500))
-    (d / "config.json").write_text(json.dumps({"hidden_size": 768, "num_hidden_layers": 7}), "utf-8")
+    (d / "config.json").write_text(json.dumps({"model_type": "neobert", "hidden_size": 768, "num_hidden_layers": 7}),
+                                   "utf-8")
     (d / "2_Dense" / "config.json").write_text(json.dumps({"in_features": 768, "out_features": 384}), "utf-8")
     (d / "modules.json").write_text(json.dumps([
         {"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Transformer"},
@@ -124,7 +126,7 @@ def test_release_and_its_notes():
         try:
             for note in (f"of {OWNER}'s run", ""):
                 args = argparse.Namespace(model="student", folder=d, out=Path(t) / "release", meta=Path(t) / "meta",
-                                          version="", note=note, tag="", repo_url="https://github.com/x/y",
+                                          version="", kernel="", note=note, tag="", repo_url="https://github.com/x/y",
                                           commit="abc123", part_bytes=r.PART_BYTES)
                 if note:
                     try:
@@ -143,6 +145,59 @@ def test_release_and_its_notes():
         assert "https://github.com/x/y/blob/abc123/kaggle_run.py" in notes and "{" not in notes.split("```")[0]
         sums = (Path(t) / "release" / "SHA256SUMS").read_text("utf-8").split()
         assert sums[1] == f"student-{short.split('@')[1]}.zip"
+
+
+def berel_model(root: Path, card: str | None = "base_model: dicta-il/BEREL_3.0") -> Path:
+    """A folder as the stage tune leaves one when it starts from BEREL on the Hub (kaggle_run.py --start-hub): BERT's
+    weights, mean pooling, and a model card that names its base."""
+    d = root / "tuned"
+    (d / "1_Pooling").mkdir(parents=True)
+    (d / "model.safetensors").write_bytes(os.urandom(3000))
+    (d / "config.json").write_text(json.dumps({"model_type": "bert", "hidden_size": 768, "num_hidden_layers": 12,
+                                               "rabbinic": True}), "utf-8")
+    (d / "modules.json").write_text(json.dumps([
+        {"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Transformer"},
+        {"idx": 1, "name": "1", "path": "1_Pooling", "type": "sentence_transformers.models.Pooling"}]), "utf-8")
+    if card is not None:
+        (d / "README.md").write_text(f"---\ntags:\n- sentence-transformers\n{card}\n---\n\n# base_model: x/y\n",
+                                     "utf-8")
+    return d
+
+
+def test_a_model_of_another_family_released_under_its_licence():
+    with tempfile.TemporaryDirectory() as t:
+        d = berel_model(Path(t))
+        assert r.describe("tuned", d)["base"] == "dicta-il/BEREL_3.0"
+        args = argparse.Namespace(model="tuned", folder=d, out=Path(t) / "release", meta=Path(t) / "meta", version="",
+                                  kernel="berel1", note="", tag="", repo_url="https://github.com/x/y",
+                                  commit="abc123", part_bytes=r.PART_BYTES)
+        r.release(args)
+        short = model_id(d).split("/")[0]
+        assert (Path(t) / "meta" / "title.txt").read_text("utf-8") == f"המורה אחרי השאלות, מ־BEREL_3.0 · {short}"
+        notes = (Path(t) / "meta" / "notes.md").read_text("utf-8")
+        assert "--start-hub dicta-il/BEREL_3.0" in notes and "בריצה `berel1`" in notes and "12 שכבות" in notes
+        assert "[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)" in notes and "CC BY 4.0" not in notes
+        assert "`tuned/LICENSE-Apache-2.0.txt`" in notes and "neodictabert" not in notes
+        with zipfile.ZipFile(Path(t) / "release" / f"tuned-{short.split('@')[1]}.zip") as z:
+            licence = z.read("tuned/LICENSE-Apache-2.0.txt").decode("utf-8")
+            notice = z.read("tuned/NOTICE.md").decode("utf-8")
+        assert "Apache License" in licence and "Version 2.0, January 2004" in licence
+        assert "https://huggingface.co/dicta-il/BEREL_3.0" in notice
+
+
+def test_a_base_without_a_checked_licence_refused():
+    for card in ("base_model: someone/other-model", "base_model:\n- someone/other-model", None):
+        with tempfile.TemporaryDirectory() as t:
+            d = berel_model(Path(t), card)
+            try:
+                r.describe("tuned", d)
+                raise AssertionError(f"a model with {card!r} was released")
+            except r.Refused:
+                pass
+    # The list form of the card's base_model, as a known base
+    with tempfile.TemporaryDirectory() as t:
+        assert r.describe("tuned", berel_model(Path(t), "base_model:\n- dicta-il/BEREL_3.0"))["base"] == \
+            "dicta-il/BEREL_3.0"
 
 
 if __name__ == "__main__":

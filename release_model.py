@@ -5,11 +5,16 @@ of the sha256 of its weights, then the cleaner.
 
     python release_model.py --source-of student          # "distill student": the stage and its output folder
     python release_model.py --model student --folder dl/student --out release --meta meta [--version 12] [--note …]
+    python release_model.py --model tuned --folder dl/tuned --kernel berel1 …   # a stage run as kaggle_run.py --as
 
 release/: <tag>.zip, or <tag>.zip.001, .002… under GitHub's 2 GiB per file, and SHA256SUMS: the release's files.
 meta/: tag.txt, title.txt and notes.md. The Kaggle account is never named in what is released: with its name in
 $KAGGLE_OWNER, a path or a kernel's name that holds it is rewritten to <owner> in a text file, and anywhere else (a
 binary file, a file's name, the note) it stops the release.
+
+The licence and credit are the model's base's (BASES): Dicta's neodictabert-bilingual-embed, or a model of another
+family the stage started from (kaggle_run.py --start-hub, as BEREL_3.0). A base without a checked licence is refused,
+and so is a release whose NOTICE.md does not credit its base.
 """
 
 import argparse
@@ -33,6 +38,23 @@ KINDS = {
     "student": ("distill", "student", "student", "התלמיד"),
     "student-onnx": ("embed", "model-student", "pardes-model", "התלמיד ל־ONNX"),
 }
+
+# The models a released model can start from, by their name on the Hub: what the notes call them, their licence, the
+# text of the licence that travels with the model when the licence asks for a copy (Apache 2.0, §4a: in licenses/, and
+# in the zip as LICENSE-<file>), and, for a model of another family than Dicta's, what it is. A model's base is the
+# base_model of its model card, which sentence-transformers writes when a stage starts from the Hub (kaggle_run.py
+# --start-hub); a model trained from a folder of this pipeline has none, and is of Dicta's family when its weights are
+# NeoBERT's. A new base gets its licence's line in TRAINING_PLAN.md and its credit in NOTICE.md, then its entry here
+DICTA = "dicta-il/neodictabert-bilingual-embed"
+BASES = {
+    DICTA: {"name": "neodictabert-bilingual-embed", "licence": "CC BY 4.0",
+            "url": "https://creativecommons.org/licenses/by/4.0/", "copy": None, "about": None},
+    "dicta-il/BEREL_3.0": {"name": "BEREL_3.0", "licence": "Apache 2.0",
+                           "url": "https://www.apache.org/licenses/LICENSE-2.0", "copy": "Apache-2.0.txt",
+                           "about": "BEREL_3.0 של דיקטה, מודל שפה לעברית רבנית (Shmidman ואחרים, 2022, "
+                                    "arXiv:2208.01875)"},
+}
+LICENSES = HERE / "licenses"
 
 # Under GitHub's 2 GiB (2,147,483,648 bytes) per release file
 PART_BYTES = 2_000_000_000
@@ -75,16 +97,16 @@ USE_ONNX = """\
 
 LICENCE = """\
 **רישיון**
-המודל נגזר מ־[neodictabert-bilingual-embed](https://huggingface.co/dicta-il/neodictabert-bilingual-embed) של דיקטה: \
-המרכז הישראלי לניתוח טקסטים, ומופץ לפי [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). מי שמעביר אותו הלאה \
-מעביר גם את `{inner}/NOTICE.md`. דיקטה אינה ממליצה על פרדס. המודל אומן על הטקסטים של הספרייה (SeforimLibrary, מספריא \
+המודל נגזר מ־[{name}](https://huggingface.co/{hub}) של דיקטה: \
+המרכז הישראלי לניתוח טקסטים, ומופץ לפי [{licence}]({url}). מי שמעביר אותו הלאה \
+מעביר גם את `{inner}/NOTICE.md`{copy}. דיקטה אינה ממליצה על פרדס. המודל אומן על הטקסטים של הספרייה (SeforimLibrary, מספריא \
 ומאוצריא), והרישיונות של הטקסטים הם של המקורות שלהם. טקסט הבבלי שבספרייה, למשל, הוא ב־CC BY-NC.
 
 פרדס מבוסס על [זית](https://github.com/kdroidFilter/Zayit) מאת אליהו גמבש ואינו מטעמו: הוא לא יצר אותו, אינו אחראי לו \
 ואינו נותן לו תמיכה. המודל הוא של פרדס, ואינו בא מהחיפוש הסמנטי של זית.
 
-The model is derived from neodictabert-bilingual-embed by Dicta: The Israel Center for Text Analysis, and released \
-under CC BY 4.0; NOTICE.md travels with it.
+The model is derived from {name} by Dicta: The Israel Center for Text Analysis, and released \
+under {licence}; {travels}.
 """
 
 
@@ -110,8 +132,30 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def base_of(model: str, folder: Path) -> str:
+    """The Hub model [folder]'s model started from, one of BASES (as above), or Refused."""
+    if model == "student-onnx":
+        base = json.loads((folder / "pardes-model.json").read_text("utf-8")).get("baseModel") or DICTA
+    else:
+        card = folder / "README.md"
+        text = card.read_text("utf-8") if card.is_file() else ""
+        front = text.split("\n---", 1)[0] if text.startswith("---") else ""
+        found = re.search(r"^base_model:[ \t]*(?:\n-[ \t]*)?(\S+)[ \t]*$", front, re.M)
+        if found:
+            base = found.group(1)
+        elif json.loads((folder / "config.json").read_text("utf-8")).get("model_type") == "neobert":
+            base = DICTA
+        else:
+            raise Refused(f"{folder.name} names no base model in its model card, and its weights are not NeoBERT's")
+    if base not in BASES:
+        named = base if re.fullmatch(r"[\w.-]+/[\w.-]+", base) else "a local folder"
+        raise Refused(f"its base model, {named}, has no checked licence here: TRAINING_PLAN.md, NOTICE.md and "
+                      "BASES first")
+    return base
+
+
 def describe(model: str, folder: Path) -> dict:
-    """The model's id, dimension and layers, after checking the folder holds what such a model has."""
+    """The model's id, dimension, layers and base, after checking the folder holds what such a model has."""
     _, out_folder, _, _ = KINDS[model]
     if model == "student-onnx":
         manifest_path = folder / "pardes-model.json"
@@ -124,7 +168,8 @@ def describe(model: str, folder: Path) -> dict:
                 raise Refused(f"{f.name} is missing or does not match pardes-model.json")
         if not (folder / "NOTICE.md").is_file():
             raise Refused(f"{folder} has no NOTICE.md")
-        return {"id": manifest["id"], "dimension": manifest["dimension"], "layers": None}
+        return {"id": manifest["id"], "dimension": manifest["dimension"], "layers": None,
+                "base": base_of(model, folder)}
     if not (folder / "modules.json").is_file() or not any(folder.rglob("*.safetensors")):
         raise Refused(f"{folder} is not a sentence-transformers model (modules.json, *.safetensors)")
     config = json.loads((folder / "config.json").read_text("utf-8"))
@@ -133,7 +178,8 @@ def describe(model: str, folder: Path) -> dict:
         if module.get("type", "").endswith(".Dense"):
             dimension = json.loads((folder / module["path"] / "config.json").read_text("utf-8"))["out_features"]
     layers = next((config[k] for k in ("num_hidden_layers", "num_layers", "n_layers") if k in config), None)
-    return {"id": weights_id(folder, out_folder), "dimension": dimension, "layers": layers}
+    return {"id": weights_id(folder, out_folder), "dimension": dimension, "layers": layers,
+            "base": base_of(model, folder)}
 
 
 def owner_patterns(owner: str) -> tuple[re.Pattern, re.Pattern]:
@@ -203,17 +249,27 @@ def human(size: int) -> str:
 
 
 def notes(model: str, info: dict, files: list[Path], digest: str, size: int, *, version: str, note: str,
-          repo_url: str, commit: str, today: str) -> str:
+          repo_url: str, commit: str, today: str, kernel: str = "") -> str:
     stage, _, inner, _ = KINDS[model]
+    base = BASES[info["base"]]
     onnx = model == "student-onnx"
     shape = f"{info['dimension']} ממדים" + (f", {info['layers']} שכבות" if info["layers"] else "")
-    source = f"שלב `{stage}` ב־Kaggle, " + (f"גרסה {version}" if version else f"הפלט האחרון שלו ב־{today}")
+    run = f", בריצה `{kernel}`" if kernel else ""
+    source = f"שלב `{stage}` ב־Kaggle{run}, " + (f"גרסה {version}" if version else f"הפלט האחרון שלו ב־{today}")
     code = f"{repo_url}/blob/{commit}"
+    if not base["about"]:
+        description = DESCRIPTION[model]
+    elif model in ("teacher", "tuned"):
+        description = (f"{base['about']}, מאומן לחיפוש בשלב `{stage}` של `kaggle_run.py` עם "
+                       f"`--start-hub {info['base']}`, על הנתונים של השלב.")
+    else:
+        description = f"{DESCRIPTION[model]} המודל שממנו התחיל: {base['about']}."
+    copy = f"LICENSE-{base['copy']}" if base["copy"] else ""
     lines = []
     if note:
         lines += [note, ""]
     lines += [
-        DESCRIPTION[model],
+        description,
         "",
         f"- **מזהה:** `{info['id']}`. " + ("זה גם המזהה של התלמיד שממנו יוצא, ושל אינדקס הווקטורים שהוטמע בו."
                                           if onnx else "אותו מזהה נמצא ב־`pardes-model.json` של מודל ה־ONNX שמיוצא "
@@ -236,7 +292,10 @@ def notes(model: str, info: dict, files: list[Path], digest: str, size: int, *, 
                      f"של GitHub. מחברים אותם לפני הפריסה: `cat {tag}.zip.0* > {tag}.zip` בלינוקס ובמק, "
                      f"`copy /b {plus} {tag}.zip` ב־Windows, או פותחים את הראשון ב־7-Zip. ה־sha256 של ה־zip המחובר: "
                      f"`{digest}`.")
-    lines += ["- `SHA256SUMS`: ה־sha256 של כל קובץ כאן (`sha256sum -c SHA256SUMS`).", "", LICENCE.format(inner=inner)]
+    lines += ["- `SHA256SUMS`: ה־sha256 של כל קובץ כאן (`sha256sum -c SHA256SUMS`).", "", LICENCE.format(
+        inner=inner, name=base["name"], hub=info["base"], licence=base["licence"], url=base["url"],
+        copy=f" ואת `{inner}/{copy}`, הטקסט של הרישיון" if copy else "",
+        travels=f"NOTICE.md and {copy}, the licence's text, travel with it" if copy else "NOTICE.md travels with it")]
     return "\n".join(lines)
 
 
@@ -251,11 +310,22 @@ def release(args: argparse.Namespace) -> None:
     if rewritten:
         print(f"{rewritten} files named the Kaggle account in a path: rewritten to {OWNER_TEXT}")
     info = describe(args.model, args.folder)
+    base = BASES[info["base"]]
     short = info["id"].split("/")[0]
     tag = args.tag or f"{args.model}-{short.split('@')[1]}"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
         raise Refused(f"{tag} is not a tag")
+    if args.kernel and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.kernel):
+        raise Refused(f"{args.kernel} is not a kernel's name")
     extra = {"NOTICE.md": HERE / "NOTICE.md"}
+    if base["copy"]:
+        extra[f"LICENSE-{base['copy']}"] = LICENSES / base["copy"]
+    # The NOTICE.md that travels with it (its own, or this repository's) credits its base
+    notice = args.folder / "NOTICE.md" if (args.folder / "NOTICE.md").is_file() else extra["NOTICE.md"]
+    if f"huggingface.co/{info['base']}" not in notice.read_text("utf-8"):
+        raise Refused(f"the NOTICE.md released with it does not credit {info['base']}")
+    if base["about"]:
+        name = f"{name}, מ־{base['name']}"
     files, digest, size = pack(args.folder, inner, extra, args.out, tag, args.part_bytes)
     (args.out / "SHA256SUMS").write_text("".join(f"{sha256(f)}  {f.name}\n" for f in files), "utf-8")
     args.meta.mkdir(parents=True, exist_ok=True)
@@ -263,7 +333,7 @@ def release(args: argparse.Namespace) -> None:
     (args.meta / "title.txt").write_text(f"{name} · {short}", "utf-8")
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     text = notes(args.model, info, files, digest, size, version=args.version, note=args.note,
-                 repo_url=args.repo_url, commit=args.commit, today=today)
+                 repo_url=args.repo_url, commit=args.commit, today=today, kernel=args.kernel)
     (args.meta / "notes.md").write_text(text, "utf-8")
     print(f"{tag}: {info['id']}, {human(size)} in {len(files)} file(s)")
 
@@ -276,6 +346,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("release"), help="the release's files")
     ap.add_argument("--meta", type=Path, default=Path("meta"), help="its tag, title and notes")
     ap.add_argument("--version", default="", help="the stage's version on Kaggle, for the notes (empty: the latest)")
+    ap.add_argument("--kernel", default="", help="the name the stage ran under (kaggle_run.py --as), for the notes")
     ap.add_argument("--note", default="", help="a line at the top of the notes")
     ap.add_argument("--tag", default="", help="the tag (default: <model>-<hash of its weights>)")
     ap.add_argument("--repo-url", default="https://github.com/efrul/pardes-semantic")
