@@ -88,8 +88,10 @@ def main() -> None:
     print(f"PCA of {len(fit)} lines to {args.dim} dimensions keeps {explained:.1%} of the variance", flush=True)
     del sample, centred
 
-    # Every line projected (no centring, as distill_model.py's projections: the mean only moves every vector alike),
-    # normalized, quantized as the app quantizes
+    # Every line projected, normalized, quantized as the app quantizes. No centring, as distill_model.py's projections:
+    # a cosine is not kept by a shift, but the mean is short here (0.07 of a line's squared length) and taking it off
+    # the lines and the queries was measured no better, and worse on the kept-out questions
+    # (eval-pool/review-2026-11-30.md)
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / "vecs.i8").open("wb") as f:
         for start in range(0, len(ids), ROWS):
