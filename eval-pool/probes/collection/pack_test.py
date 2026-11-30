@@ -19,7 +19,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent.parent)]
-from pack_ranks import query_embedder  # noqa: E402
+from pack_ranks import app_embedder, query_embedder  # noqa: E402
 from test_rank import TEST, report, result  # noqa: E402
 
 
@@ -29,6 +29,8 @@ def main() -> None:
     ap.add_argument("--model", type=Path, required=True, help="the pack's query model (pardes-model.json)")
     ap.add_argument("--name", required=True)
     ap.add_argument("--test", type=Path, default=TEST)
+    ap.add_argument("--app-queries", type=Path, help="with --app-vectors: the queries the app's vectors are of")
+    ap.add_argument("--app-vectors", type=Path, help="the app's search vectors (pack_ranks.py's app_embedder)")
     args = ap.parse_args()
     test = [json.loads(line) for line in args.test.open(encoding="utf-8")]
     cands = np.array(json.loads(args.test.with_name(f"{args.test.stem}-cands.json").read_text()), dtype=np.int64)
@@ -47,7 +49,7 @@ def main() -> None:
     where = {int(d): k for k, d in enumerate(docs)}
 
     test = [t for t in test if t["line"] in where]
-    embed = query_embedder(args.model)
+    embed = app_embedder(args.app_queries, args.app_vectors) if args.app_vectors else query_embedder(args.model)
     t0 = time.time()
     Q = np.stack([embed(t["anchor"]) for t in test]).astype(np.float32)
     print(f"{len(test)} questions embedded in {time.time() - t0:.0f} s", flush=True)

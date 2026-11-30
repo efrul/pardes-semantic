@@ -2,7 +2,8 @@
 them, side by side in one (a/ and b/, each with its own pardes-model.json), with the index's projection and a
 manifest of its own, format 2. The query is embedded by each model (its prefix, its tokenizer, its truncation), each
 vector normalized, the two joined with the square roots of the weights (half each: the mean of the cosines), projected
-by projection.f32 and normalized: as joint_vectors.py made the index. Its id is the index's (joint-info.json), as the
+by projection.f32 and normalized: as joint_vectors.py made the index. A part of Hebrew alone (BEREL: hebrewOnly) is
+left out of a query without a Hebrew letter, its vector then zeros. Its id is the index's (joint-info.json), as the
 app requires of a pack.
 
 Its licence and credit are its parts' bases' (pardes_semantic/bases.py: CC BY 4.0 for Dicta's model, Apache 2.0 for
@@ -65,6 +66,8 @@ def main() -> None:
         "id": joint["model"],
         "parts": ["a", "b"],
         "weights": joint["weights"],
+        # A part of Hebrew alone is left out of a query without a Hebrew letter (pardes_semantic/bases.py)
+        "hebrewOnly": [BASES[base]["hebrew_only"] for base in bases],
         "projection": "projection.f32",
         "projectionShape": [joint["dimension"], joint["joined"]],
         "projectionSha256": hashlib.sha256((args.out / "projection.f32").read_bytes()).hexdigest(),

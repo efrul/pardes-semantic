@@ -9,11 +9,13 @@ vectors. No GPU: 20 s for the 1,617 searches of pool v13.
 
 A model of two parts (../joint_model.py, format 2: one index for two models) embeds the query with each part, joins
 their normalized vectors with the square roots of its weights and projects them by its projection, as
-../joint_vectors.py made the index.
+../joint_vectors.py made the index; a part of Hebrew alone (hebrewOnly) gives zeros for a query without a Hebrew
+letter, as the app's JointEmbeddingProvider.
 """
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -23,6 +25,8 @@ from tokenizers import Tokenizer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pardes_semantic.clean import clean  # noqa: E402
+
+HEBREW_LETTER = re.compile("[\u05d0-\u05ea]")
 
 
 def query_model(folder: Path, spec: dict):
@@ -53,10 +57,28 @@ def query_embedder(model: Path):
     rows, cols = spec["projectionShape"]
     projection = np.fromfile(model / spec["projection"], dtype="<f4").reshape(rows, cols)
     weights = np.sqrt(np.asarray(spec["weights"], dtype=np.float32))
+    hebrew_only = spec.get("hebrewOnly") or [False] * len(parts)
+    sizes = [json.loads((model / name / "pardes-model.json").read_text("utf-8"))["dimension"] for name in spec["parts"]]
 
     def embed(text):
-        v = projection @ np.concatenate([w * part(text) for w, part in zip(weights, parts)])
+        # A part of Hebrew alone is left out (zeros) of a query without a Hebrew letter, as the app does
+        hebrew = HEBREW_LETTER.search(text) is not None
+        v = projection @ np.concatenate([w * part(text) if hebrew or not only else np.zeros(size, dtype=np.float32)
+                                         for w, part, only, size in zip(weights, parts, hebrew_only, sizes)])
         return v / np.linalg.norm(v)
+    return embed
+
+
+def app_embedder(queries: Path, vectors: Path):
+    """The query's vector as the app searched with it: search-order/harness/QueryVectors.kt's int8 search vectors
+    (`<model> queries.txt vectors.txt search`) of the queries of [queries], a line each (a line break written as a
+    space), in order. The app's ONNX Runtime (1.17 on the desktop) differs a little from Python's."""
+    lines = queries.read_text("utf-8").split("\n")
+    rows = [np.array(r.split(), dtype=np.float32) for r in vectors.read_text("utf-8").splitlines()]
+    table = {q: v / np.linalg.norm(v) for q, v in zip(lines, rows)}
+
+    def embed(text):
+        return table[text.replace("\n", " ")]
     return embed
 
 
@@ -66,6 +88,8 @@ def main() -> None:
     ap.add_argument("--vectors", type=Path, required=True, help="the pack's vectors: int8's vectors-int8")
     ap.add_argument("--model", type=Path, required=True, help="the pack's query model (pardes-model.json)")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--app-queries", type=Path, help="with --app-vectors: the queries the app's vectors are of")
+    ap.add_argument("--app-vectors", type=Path, help="the app's search vectors of --app-queries (app_embedder)")
     args = ap.parse_args()
     searches = json.loads(args.spec.read_text("utf-8"))["searches"]
     count, dim = (int(x) for x in (args.vectors / "meta.txt").read_text().split())
@@ -74,7 +98,7 @@ def main() -> None:
     order = np.argsort(ids, kind="stable")
     sorted_ids = ids[order]
 
-    embed = query_embedder(args.model)
+    embed = app_embedder(args.app_queries, args.app_vectors) if args.app_vectors else query_embedder(args.model)
 
     ranks, total, missing = {}, 0, 0
     for s in searches:
