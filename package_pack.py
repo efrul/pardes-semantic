@@ -2,15 +2,19 @@
 SeforimLibrary packages the library in (generator/packaging's PackageArtifacts), so that the app's BundleManifest and
 BundleParts read it: `<name>.tar.zst`, or when it is larger than PART_BYTES, `<name>.tar.zst.partNN` from 01, all of one
 size but a strictly smaller last one, and `<name>.tar.zst.manifest.json` (formatVersion 1: the bundle's size and sha256,
-each file's). The manifest also says what the pack holds: its number, the model's id and dimension, the library
-release the index was built on, and its lines.
+each file's). The manifest also says what the pack holds: its number, the model's id, dimension and format
+(modelFormat, pardes-model.json's: efrul/Pardes's semantic-release.yml tags a pack past format 1 so that the apps from
+before that format do not take it), the library release the index was built on, and its lines.
 
     python package_pack.py --model build/model-student --index pardes.vec.lucene --library v3-20261012193827 \
         --pack 2 --out build/pack
     python package_pack.py --verify build/pack --model build/model-student --index pardes.vec.lucene
 
 The archive holds pardes-model/ (pardes-model.json, the ONNX model, tokenizer.json, and NOTICE.md from here) and
-pardes.vec.lucene/ (without its write.lock), as they go next to seforim.db. The bundle is written as a stream (tar,
+pardes.vec.lucene/ (without its write.lock), as they go next to seforim.db. Of a model of two parts (joint_model.py,
+format 2), pardes-model/ holds its pardes-model.json, its projection, each part's three files in the part's folder,
+NOTICE.md from here, and the text of every licence that asks to travel with the model (LICENSE-*, licenses/ here). The
+notice has to credit every model the pack's model started from. The bundle is written as a stream (tar,
 zstd, then the parts), so it never needs room for itself twice; --verify unpacks it as a stream too, checking every part
 against the manifest and every file against its source.
 """
@@ -23,6 +27,8 @@ import tarfile
 from pathlib import Path
 
 import zstandard
+
+from pardes_semantic.bases import BASES, DICTA, LICENSES
 
 HERE = Path(__file__).resolve().parent
 NAME = "pardes-semantic.tar.zst"
@@ -41,17 +47,44 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def model_files(folder: Path, name: str) -> tuple[list[tuple[str, Path]], str]:
+    """One model's three files (their name in the archive under [name], the local file), each checked against the sha256
+    its pardes-model.json gives, and the model it started from."""
+    spec = json.loads((folder / "pardes-model.json").read_text("utf-8"))
+    for key, file in (("onnxSha256", spec["onnx"]), ("tokenizerSha256", spec["tokenizer"])):
+        if sha256(folder / file) != spec[key]:
+            sys.exit(f"{folder / file} is not the file pardes-model.json describes")
+    files = [(f"{name}/{file}", folder / file) for file in ("pardes-model.json", spec["onnx"], spec["tokenizer"])]
+    return files, spec.get("baseModel") or DICTA
+
+
 def members(model: Path, index: Path) -> list[tuple[str, Path]]:
-    """The archive's files (their name in it, the local file): the model's, checked against its pardes-model.json, and
-    the index's."""
+    """The archive's files (their name in it, the local file): the model's, checked against its pardes-model.json (of a
+    model of two parts, each part's and the projection), the notice, which has to credit every base, each base's
+    licence text when it asks for one, and the index's."""
     spec = json.loads((model / "pardes-model.json").read_text("utf-8"))
-    for key, name in (("onnxSha256", spec["onnx"]), ("tokenizerSha256", spec["tokenizer"])):
-        if sha256(model / name) != spec[key]:
-            sys.exit(f"{model / name} is not the file pardes-model.json describes")
-    files = [("pardes-model/pardes-model.json", model / "pardes-model.json"),
-             (f"pardes-model/{spec['onnx']}", model / spec["onnx"]),
-             (f"pardes-model/{spec['tokenizer']}", model / spec["tokenizer"]),
-             ("pardes-model/NOTICE.md", HERE / "NOTICE.md")]
+    if spec.get("format", 1) < 2:
+        files, base = model_files(model, "pardes-model")
+        bases = [base]
+    else:
+        if sha256(model / spec["projection"]) != spec["projectionSha256"]:
+            sys.exit(f"{model / spec['projection']} is not the file pardes-model.json describes")
+        files = [("pardes-model/pardes-model.json", model / "pardes-model.json"),
+                 (f"pardes-model/{spec['projection']}", model / spec["projection"])]
+        bases = []
+        for part in spec["parts"]:
+            part_files, base = model_files(model / part, f"pardes-model/{part}")
+            files += part_files
+            bases.append(base)
+    notice = (HERE / "NOTICE.md").read_text("utf-8")
+    files.append(("pardes-model/NOTICE.md", HERE / "NOTICE.md"))
+    for base in dict.fromkeys(bases):
+        if base not in BASES:
+            sys.exit(f"{base} has no checked licence: TRAINING_PLAN.md, NOTICE.md and pardes_semantic/bases.py")
+        if f"huggingface.co/{base}" not in notice:
+            sys.exit(f"NOTICE.md does not credit {base}")
+        if BASES[base]["copy"]:
+            files.append((f"pardes-model/LICENSE-{BASES[base]['copy']}", LICENSES / BASES[base]["copy"]))
     files += [(f"pardes.vec.lucene/{p.name}", p) for p in sorted(index.iterdir()) if p.is_file() and p.name != "write.lock"]
     return files
 
@@ -143,8 +176,8 @@ def package(args) -> None:
     listed = parts.close()
     size = sum(p["size"] for p in listed)
     manifest = {"formatVersion": 1, "file": NAME, "size": size, "sha256": whole.hexdigest(), "parts": listed,
-                "pack": args.pack, "model": spec["id"], "dimension": spec["dimension"], "library": args.library,
-                "lines": args.lines}
+                "pack": args.pack, "model": spec["id"], "dimension": spec["dimension"],
+                "modelFormat": spec.get("format", 1), "library": args.library, "lines": args.lines}
     (args.out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
     print(f"{size} bytes in {len(listed)} file(s) -> {args.out}")
 
