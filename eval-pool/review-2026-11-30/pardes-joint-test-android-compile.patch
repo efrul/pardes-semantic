@@ -1,0 +1,22 @@
+diff --git a/SeforimApp/src/jvmTest/kotlin/io/github/kdroidfilter/seforimapp/features/search/semantic/JointEmbeddingProviderTest.kt b/SeforimApp/src/jvmTest/kotlin/io/github/kdroidfilter/seforimapp/features/search/semantic/JointEmbeddingProviderTest.kt
+index 872b9761f..19748a868 100644
+--- a/SeforimApp/src/jvmTest/kotlin/io/github/kdroidfilter/seforimapp/features/search/semantic/JointEmbeddingProviderTest.kt
++++ b/SeforimApp/src/jvmTest/kotlin/io/github/kdroidfilter/seforimapp/features/search/semantic/JointEmbeddingProviderTest.kt
+@@ -156,7 +156,7 @@ class JointEmbeddingProviderTest {
+                 .put("dimension", dimension)
+                 .put("cleaner", OpenModelCleaner.ID)
+                 .put("queryPrefix", "query: ")
+-        Files.writeString(partDir.resolve(OpenModelSpec.FILE_NAME), json.toString())
++        Files.write(partDir.resolve(OpenModelSpec.FILE_NAME), json.toString().toByteArray())
+     }
+ 
+     private fun writeProjection(values: FloatArray) {
+@@ -181,7 +181,7 @@ class JointEmbeddingProviderTest {
+                 .put("dimension", dimension)
+                 .put("cleaner", OpenModelCleaner.ID)
+                 .put("hybridDenseWeight", 3.0)
+-        Files.writeString(dir.resolve(OpenModelSpec.FILE_NAME), json.toString())
++        Files.write(dir.resolve(OpenModelSpec.FILE_NAME), json.toString().toByteArray())
+     }
+ 
+     private fun assertClose(
