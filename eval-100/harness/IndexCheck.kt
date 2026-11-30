@@ -1,4 +1,5 @@
 import io.github.kdroidfilter.seforimapp.features.search.semantic.IndependentSemanticSearch
+import io.github.kdroidfilter.seforimapp.features.search.semantic.JointEmbeddingProvider
 import io.github.kdroidfilter.seforimapp.features.search.semantic.OnnxEmbeddingProvider
 import org.apache.lucene.index.DirectoryReader
 import org.apache.lucene.store.FSDirectory
@@ -13,13 +14,16 @@ import kotlin.math.sqrt
 // The vector index against an exact search, through the app's own dense search (BENCHMARK.md, section
 // 4): each query's first ten of IndependentSemanticSearch.search (k = 150; all books, then base books only) and how
 // many it gave, the first ten of an exact scan of the same int8 vectors by cosine, as [line id, cosine], the time of
-// the app's search, and the app's float query vector (check_index.py compares it with Python's). Compiled as Eval.kt.
+// the app's search, and the app's float query vector (check_index.py compares it with Python's): of a model of two
+// parts, the vector the index is searched with, its parts joined and projected (JointEmbeddingProvider). Compiled as
+// Eval.kt.
 // args: seforim.db (pardes-model/ and pardes.vec.lucene/ next to its .lucene), queries.tsv (id, group, query,
 // expected), out.jsonl
 fun main(args: Array<String>) {
     val indexPath = Path.of("${args[0]}.lucene")
     val spec = checkNotNull(IndependentSemanticSearch.findOpenModel(indexPath)) { "No open model next to $indexPath" }
-    val provider = OnnxEmbeddingProvider.open(spec)
+    val joint = if (spec.joint != null) JointEmbeddingProvider.open(spec) else null
+    val provider = if (joint == null) OnnxEmbeddingProvider.open(spec) else null
     val dense = checkNotNull(IndependentSemanticSearch.open(indexPath)) { "No vector index of ${spec.id}" }
     val queries =
         File(args[1])
@@ -27,7 +31,9 @@ fun main(args: Array<String>) {
             .drop(1)
             .filter { it.isNotBlank() }
             .map { it.split('\t') }
-    val floats = queries.map { provider.embedFloat(it[2]) }
+    val floats = queries.map { joint?.embedJoint(it[2]) ?: checkNotNull(provider).embedFloat(it[2]) }
+    joint?.close()
+    provider?.close()
     // The model and the graph's pages warm, as after a first search in the app
     queries.take(20).forEach { dense.search(it[2], 150, false, null) }
     val app =

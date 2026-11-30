@@ -5,6 +5,10 @@ text they were embedded from, the short lines just before the line and the line,
 with stripNumber too, without a number in parentheses at a line's start.
 
     python check_vectors.py build/vectors-int8 build/model-student seforim.db [N]
+
+The vectors of one index for two models (joint_vectors.py) are checked with their query model of two parts
+(joint_model.py, format 2): the text embedded by each part as a document, the two vectors joined with the square roots
+of the weights and projected, as joint_vectors.py made them.
 """
 
 import json
@@ -22,19 +26,49 @@ from embed_corpus import strip_number  # noqa: E402
 from pardes_semantic.clean import clean  # noqa: E402
 
 
+def document_model(folder: Path, spec: dict):
+    """A document's normalized vector by one model (format 1): its prefix, its truncation."""
+    tok = Tokenizer.from_file(str(folder / spec["tokenizer"]))
+    tok.enable_truncation(spec["documentMaxTokens"])
+    sess = ort.InferenceSession(str(folder / spec["onnx"]), providers=["CPUExecutionProvider"])
+    names = {i.name for i in sess.get_inputs()}
+
+    def embed(text):
+        e = tok.encode(spec["documentPrefix"] + text)
+        feed = {"input_ids": np.array([e.ids], dtype=np.int64), "attention_mask": np.array([e.attention_mask], dtype=np.int64),
+                "token_type_ids": np.zeros((1, len(e.ids)), dtype=np.int64)}
+        out = sess.run([spec["output"]], {k: v for k, v in feed.items() if k in names})[0][0]
+        return out / np.linalg.norm(out)
+    return embed
+
+
+def document_embedder(model: Path):
+    """A document's normalized vector by a pack's model, of one part or of two (format 2): each part's vector joined
+    with the square roots of the weights, projected, normalized. No part is left out of a document (hebrewOnly is the
+    query's)."""
+    spec = json.loads((model / "pardes-model.json").read_text(encoding="utf-8"))
+    if spec.get("format", 1) < 2:
+        return document_model(model, spec)
+    parts = [document_model(model / name, json.loads((model / name / "pardes-model.json").read_text("utf-8")))
+             for name in spec["parts"]]
+    projection = np.fromfile(model / spec["projection"], dtype="<f4").reshape(*spec["projectionShape"])
+    weights = np.sqrt(np.asarray(spec["weights"], dtype=np.float32))
+
+    def embed(text):
+        v = projection @ np.concatenate([w * part(text) for w, part in zip(weights, parts)])
+        return v / np.linalg.norm(v)
+    return embed
+
+
 def main() -> None:
     vec_dir, model_dir, db = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
     n = int(sys.argv[4]) if len(sys.argv) > 4 else 300
-    spec = json.loads((model_dir / "pardes-model.json").read_text(encoding="utf-8"))
     count, dim = (int(x) for x in (vec_dir / "meta.txt").read_text().split())
     ids = np.fromfile(vec_dir / "ids.i64", dtype="<i8")
     vecs = np.memmap(vec_dir / "vecs.i8", dtype=np.int8, mode="r", shape=(count, dim))
     assert len(ids) == count
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    tok = Tokenizer.from_file(str(model_dir / spec["tokenizer"]))
-    tok.enable_truncation(spec["documentMaxTokens"])
-    sess = ort.InferenceSession(str(model_dir / spec["onnx"]), providers=["CPUExecutionProvider"])
-    names = {i.name for i in sess.get_inputs()}
+    embed = document_embedder(model_dir)
     info_path = vec_dir / "embed-info.json"
     info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
     merge, lead_max = info.get("shortMerge") or 0, info.get("mergeLead") or 3
@@ -55,12 +89,6 @@ def main() -> None:
                 break
             lead.insert(0, t)
         return " ".join(lead + [text])
-
-    def embed(text):
-        e = tok.encode(spec["documentPrefix"] + text)
-        feed = {"input_ids": np.array([e.ids], dtype=np.int64), "attention_mask": np.array([e.attention_mask], dtype=np.int64)}
-        out = sess.run([spec["output"]], {k: v for k, v in feed.items() if k in names})[0][0]
-        return out / np.linalg.norm(out)
 
     rng = random.Random(5812)
     same, shifted, short = [], [], 0

@@ -1,5 +1,6 @@
 """Reads IndexCheck.kt's output (eval-100/harness): the app's query vectors against Python's (the same int8 ONNX model,
-onnxruntime and tokenizers), how much of an exact search's first ten the vector index finds through the app's dense
+onnxruntime and tokenizers; of a model of two parts, the joined and projected vector, eval-pool/pack_ranks.py's
+query_embedder), how much of an exact search's first ten the vector index finds through the app's dense
 search, the line a query was taken from among the first ten (group rand40, its line id as `expected`), the time of
 the app's search, and the searches that gave fewer than their 150 lines.
 
@@ -17,11 +18,9 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-import onnxruntime as ort
-from tokenizers import Tokenizer
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pardes_semantic.clean import clean  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / "eval-pool"))
+from pack_ranks import query_embedder  # noqa: E402
 
 # Lucene's scores are float32 ((1 + cosine) / 2): a tie by score allows for their rounding
 TIE = 1e-5
@@ -32,16 +31,7 @@ def main() -> None:
     model = Path(sys.argv[2])
     spec = json.loads((model / "pardes-model.json").read_text(encoding="utf-8"))
     assert all(r["model"] == spec["id"] for r in rows), "the output is of another model"
-    tok = Tokenizer.from_file(str(model / spec["tokenizer"]))
-    tok.enable_truncation(spec["queryMaxTokens"])
-    sess = ort.InferenceSession(str(model / spec["onnx"]), providers=["CPUExecutionProvider"])
-    names = {i.name for i in sess.get_inputs()}
-
-    def embed(text):
-        e = tok.encode(spec["queryPrefix"] + clean(text))
-        feed = {"input_ids": np.array([e.ids], dtype=np.int64), "attention_mask": np.array([e.attention_mask], dtype=np.int64)}
-        v = sess.run([spec["output"]], {k: x for k, x in feed.items() if k in names})[0][0]
-        return v / np.linalg.norm(v)
+    embed = query_embedder(model)
 
     cos = [float(np.dot(embed(r["query"]), np.array(r["vector"]) / np.linalg.norm(r["vector"]))) for r in rows]
     print(f"{spec['id']}: {len(rows)} queries; the app's query vectors against Python's: cosine min {min(cos):.4f}, "
