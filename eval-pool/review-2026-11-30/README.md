@@ -24,6 +24,10 @@
 | [`hebrew_rule.py`](hebrew_rule.py) | מה מתקבל כש־BEREL מושמט מהשאילתה | 2.6 |
 | [`query_noise.py`](query_noise.py) | כמה עולה שגיאה קטנה בווקטור של BEREL | 4 |
 | [`highlights_check.py`](highlights_check.py) | הטבלה של ההדגשות: שחזור, int8, פער על חצי שלא נבחר עליו, ומדגם לקריאה עיוורת | 6 |
+| [`highlight-verdicts.json`](highlight-verdicts.json) | 60 ההכרעות של הקריאה העיוורת, לפי הסדר של המדגם ש־`highlights_check.py` כותב. אותיות בלבד | 6 |
+
+**קובצי העבודה של הביקורת** (ranks, מקומות, וקטורי שאילתות) לא נשמרו ב־dataset הפרטי, כדי לא לגעת בו בביקורת. הכלים בונים
+אותם מחדש בכשעתיים של מעבד.
 
 **וקטור השאילתה כמו של האפליקציה:** `pip install --target <dir> onnxruntime==1.22.0`, ואז `PYTHONPATH=<dir>` לפני
 `eval-pool/pack_ranks.py` ו־`eval-pool/probes/collection/pack_test.py`. הגרסה הזאת נותנת את הווקטורים של האפליקציה בדיוק.
