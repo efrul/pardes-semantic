@@ -4,7 +4,8 @@ BundleParts read it: `<name>.tar.zst`, or when it is larger than PART_BYTES, `<n
 size but a strictly smaller last one, and `<name>.tar.zst.manifest.json` (formatVersion 1: the bundle's size and sha256,
 each file's). The manifest also says what the pack holds: its number, the model's id, dimension and format
 (modelFormat, pardes-model.json's: efrul/Pardes's semantic-release.yml tags a pack past format 1 so that the apps from
-before that format do not take it), the library release the index was built on, and its lines.
+before that format do not take it), the models it started from (bases, by their names on the Hub: the release's notes
+credit each), the library release the index was built on, and its lines.
 
     python package_pack.py --model build/model-student --index pardes.vec.lucene --library v3-20261012193827 \
         --pack 2 --out build/pack
@@ -62,6 +63,11 @@ def members(model: Path, index: Path) -> list[tuple[str, Path]]:
     """The archive's files (their name in it, the local file): the model's, checked against its pardes-model.json (of a
     model of two parts, each part's and the projection), the notice, which has to credit every base, each base's
     licence text when it asks for one, and the index's."""
+    return described(model, index)[0]
+
+
+def described(model: Path, index: Path) -> tuple[list[tuple[str, Path]], list[str]]:
+    """members, and the models the pack's model started from, each once."""
     spec = json.loads((model / "pardes-model.json").read_text("utf-8"))
     if spec.get("format", 1) < 2:
         files, base = model_files(model, "pardes-model")
@@ -86,7 +92,7 @@ def members(model: Path, index: Path) -> list[tuple[str, Path]]:
         if BASES[base]["copy"]:
             files.append((f"pardes-model/LICENSE-{BASES[base]['copy']}", LICENSES / BASES[base]["copy"]))
     files += [(f"pardes.vec.lucene/{p.name}", p) for p in sorted(index.iterdir()) if p.is_file() and p.name != "write.lock"]
-    return files
+    return files, list(dict.fromkeys(bases))
 
 
 class Parts:
@@ -146,7 +152,7 @@ class Parts:
 
 
 def package(args) -> None:
-    files = members(args.model, args.index)
+    files, bases = described(args.model, args.index)
     spec = json.loads((args.model / "pardes-model.json").read_text("utf-8"))
     segments = b"".join(p.read_bytes() for p in args.index.glob("segments_*"))
     for value in (spec["id"], args.library.removeprefix("v").split("-")[-1]):
@@ -177,7 +183,7 @@ def package(args) -> None:
     size = sum(p["size"] for p in listed)
     manifest = {"formatVersion": 1, "file": NAME, "size": size, "sha256": whole.hexdigest(), "parts": listed,
                 "pack": args.pack, "model": spec["id"], "dimension": spec["dimension"],
-                "modelFormat": spec.get("format", 1), "library": args.library, "lines": args.lines}
+                "modelFormat": spec.get("format", 1), "bases": bases, "library": args.library, "lines": args.lines}
     (args.out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
     print(f"{size} bytes in {len(listed)} file(s) -> {args.out}")
 

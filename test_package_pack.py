@@ -19,7 +19,7 @@ import zstandard
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_pack as p  # noqa: E402
-from pardes_semantic.bases import BEREL  # noqa: E402
+from pardes_semantic.bases import BEREL, DICTA  # noqa: E402
 
 LIBRARY = "v3-20261012193827"
 
@@ -83,6 +83,7 @@ def test_a_model_of_one_part_is_packed_as_before():
                          "pardes-model/NOTICE.md", "pardes.vec.lucene/_0.vec", "pardes.vec.lucene/segments_1"]
         assert (manifest["formatVersion"], manifest["pack"], manifest["modelFormat"]) == (1, 5, 1)
         assert (manifest["model"], manifest["library"], manifest["lines"]) == ("tuned@abc1234/pardes-clean-1", LIBRARY, 7)
+        assert manifest["bases"] == [DICTA]
 
 
 def test_a_model_of_two_parts_is_packed_with_its_parts_its_projection_and_its_licence():
@@ -96,6 +97,8 @@ def test_a_model_of_two_parts_is_packed_with_its_parts_its_projection_and_its_li
         # What efrul/Pardes's semantic-release.yml tags the pack by: semantic-f2-6-<library>
         assert (manifest["pack"], manifest["modelFormat"], manifest["dimension"]) == (6, 2, 384)
         assert manifest["model"].startswith("joint(")
+        # The release's notes credit each (efrul/Pardes's semantic-model/release_notes.py)
+        assert manifest["bases"] == [DICTA, BEREL]
 
 
 def refused(source: Path) -> str:
