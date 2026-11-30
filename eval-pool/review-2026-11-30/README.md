@@ -26,6 +26,10 @@
 | [`highlights_check.py`](highlights_check.py) | הטבלה של ההדגשות: שחזור, int8, פער על חצי שלא נבחר עליו, ומדגם לקריאה עיוורת | 6 |
 | [`outside_model_judged.py`](outside_model_judged.py) (עם `outside_model_lib.py`) | המודל Daas-P256 שפורסם באוצריא, לצד `tune14` ו־`berel1`, על 229 השפוטים. הקבצים של ה־release שלו ב־`build/outside-model/daas/` | 10 |
 | [`highlight-verdicts.json`](highlight-verdicts.json) | 60 ההכרעות של הקריאה העיוורת, לפי הסדר של המדגם ש־`highlights_check.py` כותב. אותיות בלבד | 6 |
+| [`page_measure.py`](page_measure.py) | העמוד של האפליקציה על 229 השפוטים, עם חבילה 5 ועם חבילה 6 בשישה משקלים. קורא את שלושת הקבצים הבאים, ולא צריך שום דבר מ־`build/` | 11.4 |
+| [`pages.json`](pages.json) | עשר השורות הראשונות של כל עמוד, כמו ש־`eval-100/harness/Eval.kt` נתן אותן, וההיקף שבו רץ כל חיפוש. מזהים בלבד | 11.4 |
+| [`page-grades.tsv`](page-grades.tsv) | הציונים של 175 השורות ש־`judge/k` לא קרא, בשלוש הראשונות של חבילה 6 במשקלים 2, 3 ו־4. שפט אותן הסשן, עיוור | 11.4 |
+| [`page-grades-known.tsv`](page-grades-known.tsv) | 60 שורות ש־`judge/k` כבר שפט, והציון שהסשן נתן להן באותו שיפוט עיוור, לבדיקת ההסכמה | 11.4 |
 
 **קובצי העבודה של הביקורת** (ranks, מקומות, וקטורי שאילתות) לא נשמרו ב־dataset הפרטי, כדי לא לגעת בו בביקורת. הכלים בונים
 אותם מחדש בכשעתיים של מעבד.
@@ -33,8 +37,15 @@
 **וקטור השאילתה כמו של האפליקציה:** `pip install --target <dir> onnxruntime==1.22.0`, ואז `PYTHONPATH=<dir>` לפני
 `eval-pool/pack_ranks.py` ו־`eval-pool/probes/collection/pack_test.py`. הגרסה הזאת נותנת את הווקטורים של האפליקציה בדיוק.
 
-**שני קובצי ה־patch** הם הצעות לענף `ccr-4e8880c7-xyr3yi` של efrul/Pardes, ולא הוחלו שם:
+**העמוד של האפליקציה** (סעיף 11.4): `fetch_library.py --indexes --no-db` מוסיף את אינדקס המילים של הספרייה;
+`PARDES=<הענף של פרדס> search-order/build.sh <out>` בונה את ה־harness, ו־`Eval.kt` רץ על תיקייה שיש בה הספרייה,
+`pardes-model/` ו־`pardes.vec.lucene/`. למשקל אחר משנים את `hybridDenseWeight` ב־`pardes-model.json` שבתיקייה. הפלט של
+`Eval.kt` מחזיק חיפושים של משתמשים וטקסט של הספרייה, ונשאר ב־`build/`.
+
+**שני קובצי ה־patch** הם הצעות לענף `ccr-4e8880c7-xyr3yi` של efrul/Pardes:
 - [`pardes-joint-test-android-compile.patch`](pardes-joint-test-android-compile.patch): נבדק בדסקטופ ובקומפילציה של אנדרואיד.
+  הוחל בענף `claude/semantic-pack-format-tag` של פרדס (`d64d6ab5b`).
 - [`pardes-android-berel-parity.patch`](pardes-android-berel-parity.patch): לא נבדק במכשיר, והשורות שלו במפת השינויים חסרות.
+  לא הוחל.
 
 </div>
