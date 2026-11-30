@@ -103,6 +103,55 @@ def test_the_account_in_a_binary_file_or_a_name_refused():
                 assert OWNER not in str(e)
 
 
+def test_the_account_as_a_word_outside_a_path_refused():
+    for where in ("json", "url", "binary"):
+        with tempfile.TemporaryDirectory() as t:
+            d = st_model(Path(t))
+            if where == "json":
+                (d / "config_sentence_transformers.json").write_text(json.dumps({"author": OWNER}), "utf-8")
+            elif where == "url":
+                (d / "notes.md").write_text(f"see https://www.kaggle.com/{OWNER}", "utf-8")
+            else:
+                (d / "training_args.bin").write_bytes(b"\x80\x04user\x00" + OWNER.upper().encode() + b"\x00")
+            try:
+                r.scrub(d, OWNER)
+                raise AssertionError(f"the account's name in a {where} was released")
+            except r.Refused as e:
+                assert OWNER not in str(e).lower()
+    # A longer word that holds the name is another word
+    with tempfile.TemporaryDirectory() as t:
+        d = st_model(Path(t))
+        (d / "notes.md").write_text(f"{OWNER}s and x{OWNER}", "utf-8")
+        assert r.scrub(d, OWNER) == 0
+
+
+def test_the_librarys_model_card_is_not_released():
+    with tempfile.TemporaryDirectory() as t:
+        d = berel_model(Path(t))
+        sample = "שורה מנתוני האימון"
+        (d / "README.md").write_text(
+            "---\ntags:\n- sentence-transformers\nbase_model: dicta-il/BEREL_3.0\nwidget:\n"
+            f"- source_sentence: {sample}\n  sentences:\n  - {sample}\n---\n\n# SentenceTransformer\n\n"
+            f"## Usage\n\nsentences = ['{sample}']\n\n### Samples\n\n| anchor | positive |\n| {sample} | {sample} |\n"
+            f"\ntrained in /kaggle/working by {OWNER}\n", "utf-8")
+        os.environ["KAGGLE_OWNER"] = OWNER
+        try:
+            args = argparse.Namespace(model="tuned", folder=d, out=Path(t) / "release", meta=Path(t) / "meta",
+                                      version="", kernel="", note="", tag="", repo_url="https://github.com/x/y",
+                                      commit="abc123", part_bytes=r.PART_BYTES)
+            r.release(args)
+        finally:
+            del os.environ["KAGGLE_OWNER"]
+        tag = (Path(t) / "meta" / "tag.txt").read_text("utf-8")
+        with zipfile.ZipFile(Path(t) / "release" / f"{tag}.zip") as z:
+            card = z.read("tuned/README.md").decode("utf-8")
+        assert sample not in card and OWNER not in card and "widget" not in card
+        assert "base_model: dicta-il/BEREL_3.0" in card and "license: apache-2.0" in card
+        assert tag.split("-")[1] in card and "768 dimensions" in card
+        # Released again from the same folder, its card names the same base
+        assert r.base_of("tuned", d) == "dicta-il/BEREL_3.0"
+
+
 def test_parts_join_to_the_zip():
     with tempfile.TemporaryDirectory() as t:
         d = st_model(Path(t))

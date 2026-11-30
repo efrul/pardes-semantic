@@ -10,7 +10,12 @@ of the sha256 of its weights, then the cleaner.
 release/: <tag>.zip, or <tag>.zip.001, .002… under GitHub's 2 GiB per file, and SHA256SUMS: the release's files.
 meta/: tag.txt, title.txt and notes.md. The Kaggle account is never named in what is released: with its name in
 $KAGGLE_OWNER, a path or a kernel's name that holds it is rewritten to <owner> in a text file, and anywhere else (a
-binary file, a file's name, the note) it stops the release.
+binary file, a file's name, the note, a word of a text file that is no path) it stops the release; only a tokenizer's
+vocabulary may hold it, as a word of the language.
+
+A sentence-transformers folder is released with a model card written here (CARD): the card the library writes prints
+rows of the training data (its widget, its usage example, its table of samples), and the library's lines, the
+questions and the users' searches are not published.
 
 The licence and credit are the model's base's (BASES): Dicta's neodictabert-bilingual-embed, or a model of another
 family the stage started from (kaggle_run.py --start-hub, as BEREL_3.0). A base without a checked licence is refused,
@@ -95,6 +100,28 @@ under {licence}; {travels}.
 """
 
 
+CARD = """\
+---
+base_model: {hub}
+license: {spdx}
+library_name: sentence-transformers
+pipeline_tag: sentence-similarity
+---
+
+# {id}
+
+A model of Pardes's search by meaning (https://github.com/efrul/pardes-semantic): {shape}, derived from
+[{name}](https://huggingface.co/{hub}) by {by} and released under {licence}. `{id}` is the id the app's manifest and
+the vector index carry.
+
+How it was trained, how to use it and what travels with it are in the notes of the release that holds it, and in
+NOTICE.md beside this file. The card sentence-transformers writes is left out: it prints rows of the training data.
+"""
+
+# A tokenizer's vocabulary: a word of the language that is the account's name is no naming of the account
+VOCABULARY = {"tokenizer.json", "vocab.txt", "vocab.json", "merges.txt"}
+
+
 class Refused(Exception):
     """What stops the release; its message never holds the account's name."""
 
@@ -117,17 +144,36 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def card_base(folder: Path) -> str | None:
+    """The base model a sentence-transformers folder's model card names in its front matter, if any."""
+    card = folder / "README.md"
+    text = card.read_text("utf-8") if card.is_file() else ""
+    front = text.split("\n---", 1)[0] if text.startswith("---") else ""
+    found = re.search(r"^base_model:[ \t]*(?:\n-[ \t]*)?(\S+)[ \t]*$", front, re.M)
+    return found.group(1) if found else None
+
+
+def strip_card(model: str, folder: Path) -> None:
+    """Leaves of the library's model card only the base model it names: its rows of the training data are not
+    released, nor read for the account's name. write_card writes the released card once the model is described."""
+    card = folder / "README.md"
+    if model == "student-onnx" or not card.is_file():
+        return
+    base = card_base(folder)
+    if base:
+        card.write_text(f"---\nbase_model: {base}\n---\n", "utf-8")
+    else:
+        card.unlink()
+
+
 def base_of(model: str, folder: Path) -> str:
     """The Hub model [folder]'s model started from, one of BASES (as above), or Refused."""
     if model == "student-onnx":
         base = json.loads((folder / "pardes-model.json").read_text("utf-8")).get("baseModel") or DICTA
     else:
-        card = folder / "README.md"
-        text = card.read_text("utf-8") if card.is_file() else ""
-        front = text.split("\n---", 1)[0] if text.startswith("---") else ""
-        found = re.search(r"^base_model:[ \t]*(?:\n-[ \t]*)?(\S+)[ \t]*$", front, re.M)
+        found = card_base(folder)
         if found:
-            base = found.group(1)
+            base = found
         elif json.loads((folder / "config.json").read_text("utf-8")).get("model_type") == "neobert":
             base = DICTA
         else:
@@ -178,24 +224,40 @@ def owner_patterns(owner: str) -> tuple[re.Pattern, re.Pattern]:
 
 
 def scrub(folder: Path, owner: str) -> int:
-    """Rewrites to <owner> what names [owner] in the folder's text files; how many files it rewrote. Refused when a
-    binary file or a file's name holds it."""
+    """Rewrites to <owner> what names [owner] in a path in the folder's text files; how many files it rewrote. Refused
+    when a file's name holds it, or when a file still holds it as a word after that (a binary file, a text that names
+    it outside a path); a tokenizer's vocabulary is not asked."""
     if not owner:
         return 0
     in_path, word = owner_patterns(owner)
+    left = re.compile(word.pattern.encode("utf-8"), re.IGNORECASE)
     rewritten = 0
     for f in sorted(p for p in folder.rglob("*") if p.is_file()):
         rel = f.relative_to(folder).as_posix()
         if word.search(rel):
             raise Refused(f"a file's name in {folder.name} names the Kaggle account")
         data = f.read_bytes()
-        if not in_path.search(data):
-            continue
-        if f.suffix.lower() not in TEXT and f.name != "README":
-            raise Refused(f"{rel} names the Kaggle account and is not a text file: not released")
-        f.write_bytes(in_path.sub(OWNER_TEXT.encode(), data))
-        rewritten += 1
+        text = f.suffix.lower() in TEXT or f.name == "README"
+        if in_path.search(data):
+            if not text:
+                raise Refused(f"{rel} names the Kaggle account and is not a text file: not released")
+            data = in_path.sub(OWNER_TEXT.encode(), data)
+            f.write_bytes(data)
+            rewritten += 1
+        if f.name not in VOCABULARY and left.search(data):
+            raise Refused(f"{rel} names the Kaggle account outside a path: not released")
     return rewritten
+
+
+def write_card(model: str, folder: Path, info: dict) -> None:
+    """The model card released with a sentence-transformers folder, in place of the library's own (CARD)."""
+    if model == "student-onnx":
+        return
+    base = BASES[info["base"]]
+    shape = f"{info['dimension']} dimensions" + (f", {info['layers']} layers" if info["layers"] else "")
+    (folder / "README.md").write_text(CARD.format(
+        hub=info["base"], spdx=base["spdx"].lower(), id=info["id"], shape=shape, name=base["name"], by=base["by"],
+        licence=base["licence"]), "utf-8")
 
 
 def pack(folder: Path, inner: str, extra: dict[str, Path], out: Path, tag: str,
@@ -291,10 +353,12 @@ def release(args: argparse.Namespace) -> None:
     stage, _, inner, name = KINDS[args.model]
     if not args.folder.is_dir():
         raise Refused(f"{args.folder} is not there: the output of {stage} has no such folder")
+    strip_card(args.model, args.folder)
     rewritten = scrub(args.folder, owner)
     if rewritten:
         print(f"{rewritten} files named the Kaggle account in a path: rewritten to {OWNER_TEXT}")
     info = describe(args.model, args.folder)
+    write_card(args.model, args.folder, info)
     base = BASES[info["base"]]
     short = info["id"].split("/")[0]
     tag = args.tag or f"{args.model}-{short.split('@')[1]}"
