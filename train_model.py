@@ -21,7 +21,9 @@ build_chavruta_pairs.py's (Hebrew explanation -> the Gemara line).
 0), in the same batches as the other pairs: a batch of questions only could not be filled, since the two questions of
 a target share its text. Every row gets one negative: its own in turn, one more each time its query comes again (a
 question repeated, a search's other good lines), and for a row with none, a passage of the links' pairs past --limit,
-which no row learns (one more random negative, as the batch's other passages are).
+which no row learns (one more random negative, as the batch's other passages are). --row-negatives takes that passage
+from the rows themselves instead, another row's positive: past --limit every passage is a links' one, while most of a
+tune's rows are questions, searches and statements, so a kind of passage was only ever a negative (RUN5_PLAN.md).
 
 --matryoshka trains the vector's first dimensions too, each a vector of its own (MatryoshkaLoss over the same loss):
 TRAINING_PLAN.md's teacher v2 (768,512,384,256), whose first 384 can be measured against the 384 of the student.
@@ -32,6 +34,7 @@ Writes a sentence-transformers directory that export_onnx.py --source and embed_
 import argparse
 import json
 import random
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -42,9 +45,14 @@ TRAIN_MAX_TOKENS = 256
 
 def negatives_column(rows: list[dict], spare: list[str], seed: int = 0) -> list[str]:
     """One negative for each of [rows]: its hard negatives in turn, the next one each time its anchor comes again, or a
-    passage of [spare] (the positives of the rows when there is none) for a row without, never its own positive."""
+    passage of [spare] for a row without, never its own positive. Without [spare] that passage is another row's
+    positive, and never one the row's anchor has in another of its rows (a search's other good lines)."""
     rng = random.Random(seed)
     pool = spare or [r["positive"] for r in rows]
+    answers: dict[str, set[str]] = {}
+    if not spare:
+        for r in rows:
+            answers.setdefault(r["anchor"], set()).add(r["positive"])
     turns = Counter()
     column = []
     for r in rows:
@@ -53,9 +61,10 @@ def negatives_column(rows: list[dict], spare: list[str], seed: int = 0) -> list[
             column.append(hard[turns[r["anchor"]] % len(hard)])
             turns[r["anchor"]] += 1
             continue
+        avoid = answers.get(r["anchor"]) or {r["positive"]}
         negative = pool[rng.randrange(len(pool))]
         for _ in range(10):
-            if negative != r["positive"]:
+            if negative not in avoid:
                 break
             negative = pool[rng.randrange(len(pool))]
         column.append(negative)
@@ -103,6 +112,13 @@ def load_st(source: str | None, device: str):
     st = SentenceTransformer(name, revision=revision, trust_remote_code=True, device=device,
                              prompts={"query": m.QUERY_PREFIX, "document": m.DOCUMENT_PREFIX})
     st.max_seq_length = TRAIN_MAX_TOKENS
+    # A local model's card names the model of the Hub it began from (base_model), and sentence-transformers finds none
+    # for a directory: kept, so that the card of what is trained from it names it too. export_onnx.py reads there the
+    # base of a model that is not of Dicta's vocabulary, and with it its licence (BEREL's Apache 2.0)
+    card = Path(name) / "README.md"
+    base = re.search(r"^base_model:\s*(\S+)", card.read_text("utf-8"), re.M) if card.is_file() else None
+    if base and not st.model_card_data.base_model:
+        st.model_card_data.base_model = base.group(1)
     return st
 
 
@@ -125,6 +141,9 @@ def main() -> None:
                     help="more pairs in the same jsonl (build_chavruta_pairs.py), added as they are; repeatable")
     ap.add_argument("--negatives", action="store_true",
                     help="train on the pairs' hard negatives too (their \"negatives\"), one a row")
+    ap.add_argument("--row-negatives", action="store_true",
+                    help="with --negatives: a row without a hard negative takes another row's passage, not one of the "
+                         "links' pairs past --limit")
     ap.add_argument("--matryoshka", help="the dimensions the loss trains as vectors of their own, e.g. 768,512,384,256")
     ap.add_argument("--save-steps", type=int, default=200, help="checkpoint every N steps (resumed automatically)")
     ap.add_argument("--deadline", type=float, default=0, help="Unix time to stop by, saving the model (0: none)")
@@ -138,8 +157,9 @@ def main() -> None:
     from sentence_transformers.training_args import BatchSamplers
 
     rows = [json.loads(line) for line in args.pairs.open(encoding="utf-8")]
-    # The links' passages that no row learns: the negatives of the rows without hard ones
-    spare = [r["positive"] for r in rows[args.limit:]] if args.limit else []
+    # The links' passages that no row learns: the negatives of the rows without hard ones (--row-negatives: the rows'
+    # own passages instead)
+    spare = [r["positive"] for r in rows[args.limit:]] if args.limit and not args.row_negatives else []
     if args.limit:
         rows = rows[:args.limit]
     links = len(rows)
@@ -157,7 +177,8 @@ def main() -> None:
         columns["negative"] = negatives_column(rows, spare)
         prompts["negative"] = m.DOCUMENT_PREFIX
         hard = sum(1 for r in rows if any(n != r["positive"] for n in r.get("negatives") or []))
-        print(f"{hard} rows with a hard negative, {len(rows) - hard} with a random one")
+        print(f"{hard} rows with a hard negative, {len(rows) - hard} with a random one, "
+              + ("another row's passage" if not spare else "a links' passage that no row learns"))
     data = Dataset.from_dict(columns)
     print(f"{len(data)} pairs ({links} of links)")
 

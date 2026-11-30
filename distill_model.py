@@ -16,6 +16,8 @@ the mean of the models' cosines (tune14 and BEREL, eval-pool/results-berel.md). 
 teacher; the models may be of other families, each with its own tokenizer. --student: start from that student (its
 layers, a Dense at its end) instead of a cut of the teacher, which a fusion has no layers for: its Dense is fitted
 again, by least squares from its pooled vectors to the targets, so that the training starts where a linear map can.
+The student may be a tuned model too (train_model.py's, ending at its pooling: BEREL's 12 layers and its own
+vocabulary), which gets its Dense so: one of the fusion's own models learning what the two give together.
 """
 
 import argparse
@@ -60,7 +62,7 @@ def main() -> None:
     from datasets import Dataset
     from sentence_transformers import SentenceTransformerTrainer, SentenceTransformerTrainingArguments
     from sentence_transformers.losses import MSELoss
-    from sentence_transformers.models import Dense
+    from sentence_transformers.models import Dense, Pooling
 
     rows = [json.loads(line) for line in args.pairs.open(encoding="utf-8")]
     if args.limit:
@@ -125,11 +127,15 @@ def main() -> None:
         # A student given: its own layers, its Dense fitted again to these targets, from its pooled vectors of some
         # of the texts (the Dense taken off): the training starts from the best linear map, not from a basis it lacks
         student = load_st(args.student, args.device)
-        if not isinstance(student[len(student) - 1], Dense):
-            raise SystemExit(f"{args.student}: no Dense at its end, as distill_model.py's students have")
-        del student[len(student) - 1]
+        last = student[len(student) - 1]
+        if isinstance(last, Dense):
+            del student[len(student) - 1]
+        elif not isinstance(last, Pooling):  # a tuned model ends at its pooling; a Normalize would follow the new Dense
+            raise SystemExit(f"{args.student}: ends in {type(last).__name__}, not in a Dense as distill_model.py's "
+                             "students do, nor at its pooling as train_model.py's models do")
         auto = student[0].auto_model
-        keep, total = list(range(len(auto.transformer_encoder))), len(auto.transformer_encoder)
+        layers = getattr(auto, "transformer_encoder", None) or auto.encoder.layer  # NeoBERT's layers, or BERT's
+        keep, total = list(range(len(layers))), len(layers)
         hidden = auto.config.hidden_size
         sample = np.random.default_rng(0).choice(len(texts), size=min(len(texts), 60_000), replace=False)
         with torch.autocast("cuda", dtype=dtype, enabled=gpu):
@@ -155,6 +161,18 @@ def main() -> None:
         auto.config.num_hidden_layers = len(keep)
         print(f"Student: layers {keep} of {total}")
         hidden = auto.config.hidden_size
+    # The targets are fixed vectors and no text comes twice in a pass, so dropout only blurs what the student is to
+    # match. NeoBERT has none; BERT's 0.1 moved BEREL's vector of a text by 0.05 of cosine from one pass to the next,
+    # near the whole distance to the targets (2026-11-30). The saved configuration keeps its value: a tune after this
+    # trains with it, as BEREL's own tune did
+    off = 0
+    for module in student.modules():
+        if isinstance(module, torch.nn.Dropout) and module.p:
+            module.p, off = 0.0, off + 1
+        if isinstance(getattr(module, "dropout_prob", None), float) and module.dropout_prob:  # BERT's SDPA attention
+            module.dropout_prob, off = 0.0, off + 1
+    if off:
+        print(f"Dropout off in {off} places of the student")
     dense = Dense(hidden, args.dim, bias=False, activation_function=torch.nn.Identity())
     with torch.no_grad():
         dense.linear.weight.copy_(torch.from_numpy(components))

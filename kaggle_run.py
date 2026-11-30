@@ -15,6 +15,8 @@
     #   (--as distill12 --layers 12: a student of 12 layers, in a kernel of its own; --epochs 2: distilled twice as long)
     python kaggle_run.py push distill --as distillf --teachers tune14,berel1 --student-from distill --queries ...
     #   a student of two models together (the mean of their cosines), started from distill's student
+    python kaggle_run.py push distill --as distillb --teachers tune14,berel1 --student-from berel1/tuned --lr 3e-5 ...
+    #   one of the two, as tune left it (BEREL: 12 layers, its own vocabulary), learning what the two give together
     python kaggle_run.py push embed --chosen student --release v3-20261012193827   # the library's vectors, its model
     #   (--short-merge 8 --strip-number: its lines as pack 3's index holds them)
     python kaggle_run.py push int8                 # those vectors as int8 (a quarter of the size), with the model
@@ -168,6 +170,7 @@ elif STAGE == "tune":
     questions = " ".join(f"--questions {find_data(name)}" for name in OPTIONS["questions"])
     more = " ".join(f"--more {find_data(name)}" for name in OPTIONS["more"])
     negatives = "--negatives" if OPTIONS.get("negatives") else ""
+    negatives += " --row-negatives" if OPTIONS.get("row_negatives") else ""
     lr = f"--lr {OPTIONS['lr']}" if OPTIONS.get("lr") else ""
     sh(f"python train_model.py --source {start} --pairs {pairs} --limit {OPTIONS['links']} "
        f"{questions} --question-repeat {OPTIONS['repeat']} {more} {negatives} {lr} {MATRYOSHKA} --out {OUT}/tuned "
@@ -177,12 +180,16 @@ elif STAGE == "tune":
 elif STAGE == "distill":
     EVAL = find_input("train", "eval")
     # The teacher: train's, or tune's (train's on the training questions), or the fusion of kernels' tuned models
-    # (--teachers tune14,berel1); the student a cut of it, or a kernel's student (--student-from distill)
+    # (--teachers tune14,berel1); the student a cut of it, or a kernel's student (--student-from distill), or a
+    # kernel's tuned model, which gets its Dense (--student-from berel1/tuned)
     teacher = find_input("tune", "tuned") if OPTIONS["teacher"] == "tuned" else find_input("train", "teacher")
     teachers = ",".join(find_input("tune", "tuned", k) for k in OPTIONS.get("teachers") or [])
     teacher = f"--teachers {teachers}" if teachers else f"--teacher {teacher}"
     if OPTIONS.get("student_from"):
-        teacher += f" --student {find_input('distill', 'student', OPTIONS['student_from'])}"
+        kernel, _, which = OPTIONS["student_from"].partition("/")
+        start = find_input("tune", "tuned", kernel) if which == "tuned" else find_input("distill", "student", kernel)
+        teacher += f" --student {start}"
+    lr = f"--lr {OPTIONS['lr']}" if OPTIONS.get("lr") else ""
     pairs = os.path.join(find_input("train", "train"), "pairs.jsonl")
     queries = f"--queries {find_data('queries.txt')}" if find_data("queries.txt") else ""
     if OPTIONS.get("rank"):
@@ -194,7 +201,7 @@ elif STAGE == "distill":
            f"{given} --out {OUT}/student --deadline {DEADLINE - 1800}")
     else:
         sh(f"python distill_model.py {teacher} --pairs {pairs} {queries} --out {OUT}/student --texts {OPTIONS['texts']} --batch-size {OPTIONS['distill_batch']} "
-           f"--layers {OPTIONS.get('layers', 7)} --epochs {OPTIONS.get('epochs', 1.0)} --deadline {DEADLINE - 1800}")
+           f"--layers {OPTIONS.get('layers', 7)} --epochs {OPTIONS.get('epochs', 1.0)} {lr} --deadline {DEADLINE - 1800}")
     sh(f"rm -rf {OUT}/student/checkpoints {OUT}/student/teacher-embeddings.npy")
     measure("student", f"{OUT}/student")
 elif STAGE == "embed":
@@ -445,7 +452,8 @@ def push(stage: str, opts: argparse.Namespace) -> None:
                "rerank_only": opts.rerank_only,
                "short_merge": opts.short_merge if opts.short_merge is not None else 8 if stage == "patch" else 0,
                "strip_number": opts.strip_number, "more": [f.name for f in opts.more] if stage in ("tune", "distill") else [],
-               "questions": [f.name for f in opts.questions], "negatives": opts.negatives, "start": opts.start, "start_hub": opts.start_hub,
+               "questions": [f.name for f in opts.questions], "negatives": opts.negatives, "row_negatives": opts.row_negatives,
+               "start": opts.start, "start_hub": opts.start_hub,
                "lr": opts.lr, "matryoshka": opts.matryoshka, "kernels": kernels, "kernel": name,
                "teachers": opts.teachers.split(",") if opts.teachers else [], "student_from": opts.student_from,
                "tests": [f.name for f in opts.tests], "joint": opts.joint.split(",") if opts.joint else []}
@@ -464,6 +472,10 @@ def push(stage: str, opts: argparse.Namespace) -> None:
         if len(files) < len(opts.questions) + len(opts.more):
             sys.exit("tune: two of --questions and --more have the same file name, as the dataset would")
         datasets.append(upload(name, files, opts.dry_run))
+    if opts.student_from and opts.student_from.partition("/")[2] not in ("", "tuned"):
+        sys.exit("--student-from takes a distill kernel's name (its student) or <tune kernel>/tuned (its tuned model)")
+    if opts.row_negatives and not opts.negatives:
+        sys.exit("--row-negatives is --negatives' choice of the rows without a hard negative: give --negatives too")
     if stage == "distill" and opts.rank and (opts.teachers or opts.student_from):
         sys.exit("distill --rank (distill_rank.py) has one teacher and cuts its student: no --teachers, no --student-from")
     if stage == "distill" and (opts.queries or opts.more or opts.teacher_embeddings):
@@ -498,10 +510,11 @@ def push(stage: str, opts: argparse.Namespace) -> None:
     sources = {"train": [slug("train")] if opts.train_pairs else [], "tune": [of("train")] + ([of("distill")] if opts.start == "student" else []),
                "distill": [of("train")] + ([of("tune")] if opts.teacher == "tuned" and not opts.teachers else [])
                + [slug(k) for k in (opts.teachers or "").split(",") if k]
-               + ([slug(opts.student_from)] if opts.student_from else []),
+               + ([slug(opts.student_from.partition("/")[0])] if opts.student_from else []),
                "embed": [of("train"), of("distill")] + ([of("tune")] if opts.chosen == "tuned" else []),
                "int8": [of("embed")], "pool": [of("train"), of("distill"), of("tune")], "patch": [],
                "joint": [slug(k) for k in (opts.joint or "").split(",") if k]}[stage]
+    sources = list(dict.fromkeys(sources))  # a kernel named twice (a teacher that is the student too) is one source
     if stage == "pool":  # the kernels its --models name ("tune2/tuned")
         named = {spec.partition("@")[0].rpartition("/")[0] for spec in opts.models.split(",")
                  if not spec.startswith("st:")} - {""}
@@ -570,9 +583,13 @@ def main() -> None:
                     help="tune: train-v2/build_pairs.py's questions (--hold-benchmark); repeatable, as feedback/collect.py's "
                          "pairs are questions too")
     ap.add_argument("--repeat", type=int, default=10, help="tune: each question this many times")
-    ap.add_argument("--lr", type=float, help="tune: the learning rate (train_model.py's 2e-5 when not given)")
+    ap.add_argument("--lr", type=float, help="tune, distill: the learning rate (train_model.py's 2e-5, distill_model.py's "
+                                             "1e-4 when not given)")
     ap.add_argument("--negatives", action="store_true",
                     help="tune: the questions' hard negatives too (train_model.py --negatives)")
+    ap.add_argument("--row-negatives", action="store_true",
+                    help="tune, with --negatives: a row without a hard negative takes another row's passage, not a "
+                         "links' passage that no row learns (train_model.py --row-negatives)")
     ap.add_argument("--links", type=int, default=20_000, help="tune: the first N of train's pairs, with the questions")
     ap.add_argument("--more", type=Path, action="append", default=[],
                     help="tune, distill --rank: more pairs (build_chavruta_pairs.py's jsonl), as they are; repeatable")
@@ -597,7 +614,8 @@ def main() -> None:
     ap.add_argument("--teachers", help="distill: the teacher is the fusion of these kernels' tuned models, comma separated "
                                        "(tune14,berel1: the mean of their cosines, distill_model.py --teachers)")
     ap.add_argument("--student-from", help="distill: start from this kernel's student (distill: student 5) instead of a "
-                                           "cut of the teacher (distill_model.py --student)")
+                                           "cut of the teacher (distill_model.py --student); <kernel>/tuned: from a tune "
+                                           "kernel's tuned model (berel1/tuned), which gets its Dense")
     ap.add_argument("--teacher-embeddings", type=Path,
                     help="distill --rank: an earlier run's teacher-embeddings.npy of the same inputs, not computed again")
     ap.add_argument("--rank", action="store_true",
