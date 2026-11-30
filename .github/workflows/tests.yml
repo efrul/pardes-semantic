@@ -29,6 +29,7 @@ jobs:
           python eval-passages/test_passages.py
           python test_release_model.py
           python feedback/test_collect.py
+          python test_save_work.py
 
       # package_pack.py compresses the pack with zstandard
       - name: The pack's test

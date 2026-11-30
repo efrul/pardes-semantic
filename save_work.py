@@ -85,6 +85,12 @@ def mirror_complete() -> None:
         download(name, MIRROR)
 
 
+def listed(name: str, names: list[str]) -> bool:
+    """[name] among the dataset's files; an archive, which Kaggle unpacks, by its folder."""
+    folder = next((name[: -len(end)] + "/" for end in (".tar.gz", ".tgz", ".tar", ".zip") if name.endswith(end)), None)
+    return name in names or (folder is not None and any(n.startswith(folder) for n in names))
+
+
 def save(paths: list[Path], prefix: str, message: str) -> None:
     for p in paths:
         if not p.is_file():
@@ -95,16 +101,19 @@ def save(paths: list[Path], prefix: str, message: str) -> None:
     rows = (MIRROR / MANIFEST).read_text("utf-8").splitlines()[1:] if (MIRROR / MANIFEST).exists() else []
     kept = {r.split("\t", 1)[0]: r for r in rows}
     stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    saved: list[str] = []
     for p in paths:
         # Kaggle drops a "+" from a file's name: "a+b.json" and "ab.json" would be one path, and its versions refused
         name = (prefix + p.name).replace("+", "")
         target = MIRROR / name
-        if target.exists():
+        if target.exists() or target.is_symlink():
             target.unlink()
+        # The file itself: a symbolic link would be linked as a link, and Kaggle uploads none of those
         try:
-            os.link(p, target)
+            os.link(p.resolve(), target)
         except OSError:
-            shutil.copy2(p, target)
+            shutil.copy2(p.resolve(), target)
+        saved.append(name)
         try:
             source = str(p.resolve().relative_to(HERE))
         except ValueError:
@@ -123,12 +132,17 @@ def save(paths: list[Path], prefix: str, message: str) -> None:
             kaggle("datasets", "create", "-p", str(MIRROR), "--dir-mode", "zip", capture=True)
     finally:
         meta.unlink()
+    # The upload's own answer is not enough: on 2026-11-30 a version went up without its 27 new files, and said nothing
+    names: list[str] = []
     for _ in range(90):
         time.sleep(10)
         if exists():
-            break
-    n = len(remote_files())
-    print(f"{len(paths)} saved; the dataset holds {n} files ({NAME}, private)")
+            names = remote_files()
+            if all(listed(name, names) for name in saved):
+                break
+    else:
+        sys.exit("Uploaded, and the dataset does not list: " + ", ".join(n for n in saved if not listed(n, names)))
+    print(f"{len(paths)} saved; the dataset holds {len(names)} files ({NAME}, private)")
 
 
 def main() -> None:
