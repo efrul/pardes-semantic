@@ -29,6 +29,7 @@ python test_release_model.py
 python feedback/test_collect.py
 python test_package_pack.py
 python test_save_work.py
+python test_passage_table.py             # needs numpy
 git submodule update --init pardes       # Pardes, only for search-order/build.sh, eval-100/harness, the fixtures
 git -C pardes submodule update --init SeforimLibrary   # what build.sh compiles against
 ```

@@ -1,6 +1,7 @@
 """package_pack.py on small made-up models and an index: the files a pack holds, of a model of one part and of two
-(joint_model.py, format 2), the model's format in the manifest, the files checked against their pardes-model.json, the
-licence of every model the pack's model started from, and --verify.
+(joint_model.py, format 2), the model's format in the manifest, the files checked against their pardes-model.json, a
+model's passage table beside it (highlight_table.py), the licence of every model the pack's model started from, and
+--verify.
 
     python test_package_pack.py      (or pytest)
 """
@@ -10,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import struct
 import sys
 import tarfile
 import tempfile
@@ -118,6 +120,39 @@ def test_a_file_that_is_not_the_one_described_is_refused():
         source = joint(Path(t) / "other")
         (source / "projection.f32").write_bytes(b"another projection")
         assert "projection.f32 is not the file pardes-model.json describes" in refused(source)
+
+
+def tabled(folder: Path, learnt_from: str | None = None) -> Path:
+    """[folder] (a model's, of one part) with a passage table as highlight_table.py export leaves one: the file, and
+    its name and sha256 in pardes-model.json. Its header names the model it was learnt from."""
+    spec = json.loads((folder / "pardes-model.json").read_text("utf-8"))
+    name = (learnt_from or spec["id"]).encode()
+    (folder / "passage-table.bin").write_bytes(
+        struct.pack("<4siiifi", b"PPT1", 4, 0, 0, 1.0, len(name)) + name + b"\0" * (-len(name) % 4))
+    spec["passageTable"] = {"file": "passage-table.bin", "sha256": sha(folder / "passage-table.bin"), "gap": 0.12, "top": 5}
+    (folder / "pardes-model.json").write_text(json.dumps(spec), "utf-8")
+    return folder
+
+
+def test_a_passage_table_travels_beside_its_model():
+    with tempfile.TemporaryDirectory() as t:
+        _, names = packed(Path(t), tabled(model(Path(t) / "model", "tuned@abc1234/pardes-clean-1")), 7)
+        assert names[:4] == ["pardes-model/pardes-model.json", "pardes-model/model.int8.onnx",
+                             "pardes-model/tokenizer.json", "pardes-model/passage-table.bin"]
+    with tempfile.TemporaryDirectory() as t:
+        source = joint(Path(t) / "model")
+        tabled(source / "a")
+        _, names = packed(Path(t), source, 7)
+        assert "pardes-model/a/passage-table.bin" in names and "pardes-model/b/passage-table.bin" not in names
+
+
+def test_a_passage_table_of_another_model_or_another_file_is_refused():
+    with tempfile.TemporaryDirectory() as t:
+        source = tabled(model(Path(t) / "model", "tuned@abc1234/pardes-clean-1"), learnt_from="tuned@other/pardes-clean-1")
+        assert "is the passage table of tuned@other/pardes-clean-1" in refused(source)
+        source = tabled(model(Path(t) / "changed", "tuned@abc1234/pardes-clean-1"))
+        (source / "passage-table.bin").write_bytes(b"another table")
+        assert "passage-table.bin is not the file pardes-model.json describes" in refused(source)
 
 
 def test_a_base_without_a_checked_licence_is_refused():

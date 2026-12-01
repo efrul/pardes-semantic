@@ -15,7 +15,8 @@ The archive holds pardes-model/ (pardes-model.json, the ONNX model, tokenizer.js
 pardes.vec.lucene/ (without its write.lock), as they go next to seforim.db. Of a model of two parts (joint_model.py,
 format 2), pardes-model/ holds its pardes-model.json, its projection, each part's three files in the part's folder,
 NOTICE.md from here, and the text of every licence that asks to travel with the model (LICENSE-*, licenses/ here). The
-notice has to credit every model the pack's model started from. The bundle is written as a stream (tar,
+notice has to credit every model the pack's model started from. A model that has a passage table (highlight_table.py:
+meaning highlights without a run of the model) brings it too, beside its three files. The bundle is written as a stream (tar,
 zstd, then the parts), so it never needs room for itself twice; --verify unpacks it as a stream too, checking every part
 against the manifest and every file against its source.
 """
@@ -29,6 +30,7 @@ from pathlib import Path
 
 import zstandard
 
+from pardes_semantic import passage_table
 from pardes_semantic.bases import BASES, DICTA, LICENSES
 
 HERE = Path(__file__).resolve().parent
@@ -49,13 +51,23 @@ def sha256(path: Path) -> str:
 
 
 def model_files(folder: Path, name: str) -> tuple[list[tuple[str, Path]], str]:
-    """One model's three files (their name in the archive under [name], the local file), each checked against the sha256
-    its pardes-model.json gives, and the model it started from."""
+    """One model's files (their name in the archive under [name], the local file): its pardes-model.json, its ONNX
+    model, its tokenizer and, when it has one, its passage table (highlight_table.py), each checked against the sha256
+    its pardes-model.json gives, the table against the model too; and the model it started from."""
     spec = json.loads((folder / "pardes-model.json").read_text("utf-8"))
     for key, file in (("onnxSha256", spec["onnx"]), ("tokenizerSha256", spec["tokenizer"])):
         if sha256(folder / file) != spec[key]:
             sys.exit(f"{folder / file} is not the file pardes-model.json describes")
     files = [(f"{name}/{file}", folder / file) for file in ("pardes-model.json", spec["onnx"], spec["tokenizer"])]
+    table = spec.get("passageTable")
+    if table:
+        if sha256(folder / table["file"]) != table["sha256"]:
+            sys.exit(f"{folder / table['file']} is not the file pardes-model.json describes")
+        # A table learnt from another model picks other passages than this one does: the app refuses it too
+        learnt_from = passage_table.model_of(folder / table["file"])
+        if learnt_from != spec["id"]:
+            sys.exit(f"{folder / table['file']} is the passage table of {learnt_from}, the model is {spec['id']}")
+        files.append((f"{name}/{table['file']}", folder / table["file"]))
     return files, spec.get("baseModel") or DICTA
 
 
