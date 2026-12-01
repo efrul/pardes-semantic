@@ -45,6 +45,7 @@ package or its model.
 | Fine-tune (optional) | `train_model.py --pairs … --out build/teacher` | GPU | sentence-transformers model |
 | Distill (optional) | `distill_model.py --teacher build/teacher --pairs … --out build/student` | GPU | 7 layers, 384 dims |
 | Export | `export_onnx.py [--source build/student] --out build/model` | CPU | `model.int8.onnx`, `tokenizer.json`, `pardes-model.json` |
+| Passage table (optional) | `highlight_table.py passages --model build/model --lines 100000`, `train`, `export --model build/model`, then `measure` and `fixtures` (of a model of two parts, its first part's folder) | CPU, an hour | `passage-table.bin` beside the model, named in its `pardes-model.json` (`passageTable`: its sha256, and the rule's `gap` and `top`): with it the app highlights the passage closest in meaning at once, and its model reads a third of the passages ([`eval-pool/results-static-highlights.md`](eval-pool/results-static-highlights.md)) |
 | Embed | `embed_corpus.py --db … --backend torch --device cuda --dtype float16 [--source …] --out build/vectors` | GPU | `ids.i64`, `vecs.f32`, `meta.txt` |
 | int8 (optional) | `quantize_vectors.py --vectors build/vectors --out build/vectors-int8` | CPU | `vecs.i8`: the same vectors as the index stores them, a quarter of the size |
 | Index | `./gradlew :SeforimApp:buildVectorIndex -Pvectors=build/vectors -Pdb=… -Pout=…/pardes.vec.lucene` | CPU | `pardes.vec.lucene` |
@@ -71,6 +72,7 @@ Next to the library's `seforim.db.lucene`, in the databases folder:
 
 ```
 pardes-model/          model.int8.onnx, tokenizer.json, pardes-model.json, NOTICE.md (or PARDES_MODEL_DIR)
+                       passage-table.bin, when the model has a passage table
 pardes.vec.lucene/     the vector index
 ```
 
@@ -78,6 +80,10 @@ pardes.vec.lucene/     the vector index
 (`pardes-model.json` and the index's commit data); otherwise it falls back to what it did before. The query is cleaned
 (`OpenModelCleaner`, = `pardes_semantic/clean.py`) and tokenized (`HfTokenizer`, = the tokenizers library, checked by
 `HfTokenizerParityTest`) exactly as the corpus was.
+
+A passage table (`PassageTable`, = `pardes_semantic/passage_table.py`, checked by `PassageTableParityTest`) is its
+model's alone: its header names the model's id, and the app refuses another's. A new model, tokenizer or cleaner needs
+a new table, and new parity fixtures (`highlight_table.py fixtures`).
 
 Lines added by a delta update after the index was built have no vector: the lexical search finds them, the semantic
 one does not until the index is rebuilt for the new release.

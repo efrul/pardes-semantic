@@ -5,7 +5,8 @@ size but a strictly smaller last one, and `<name>.tar.zst.manifest.json` (format
 each file's). The manifest also says what the pack holds: its number, the model's id, dimension and format
 (modelFormat, pardes-model.json's: efrul/Pardes's semantic-release.yml tags a pack past format 1 so that the apps from
 before that format do not take it), the models it started from (bases, by their names on the Hub: the release's notes
-credit each), the library release the index was built on, and its lines.
+credit each), whether the model brings a passage table (passageTable), the library release the index was built on, and
+its lines.
 
     python package_pack.py --model build/model-student --index pardes.vec.lucene --library v3-20261012193827 \
         --pack 2 --out build/pack
@@ -196,6 +197,9 @@ def package(args) -> None:
     manifest = {"formatVersion": 1, "file": NAME, "size": size, "sha256": whole.hexdigest(), "parts": listed,
                 "pack": args.pack, "model": spec["id"], "dimension": spec["dimension"],
                 "modelFormat": spec.get("format", 1), "bases": bases, "library": args.library, "lines": args.lines}
+    # A pack whose model brings a passage table says so: the release's notes tell what it gives
+    if any(name.endswith("/" + passage_table.FILE_NAME) for name, _ in files):
+        manifest["passageTable"] = True
     (args.out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
     print(f"{size} bytes in {len(listed)} file(s) -> {args.out}")
 

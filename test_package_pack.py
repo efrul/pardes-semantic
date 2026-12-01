@@ -136,14 +136,20 @@ def tabled(folder: Path, learnt_from: str | None = None) -> Path:
 
 def test_a_passage_table_travels_beside_its_model():
     with tempfile.TemporaryDirectory() as t:
-        _, names = packed(Path(t), tabled(model(Path(t) / "model", "tuned@abc1234/pardes-clean-1")), 7)
+        manifest, names = packed(Path(t), tabled(model(Path(t) / "model", "tuned@abc1234/pardes-clean-1")), 7)
         assert names[:4] == ["pardes-model/pardes-model.json", "pardes-model/model.int8.onnx",
                              "pardes-model/tokenizer.json", "pardes-model/passage-table.bin"]
+        assert manifest["passageTable"] is True
     with tempfile.TemporaryDirectory() as t:
         source = joint(Path(t) / "model")
         tabled(source / "a")
-        _, names = packed(Path(t), source, 7)
+        manifest, names = packed(Path(t), source, 7)
         assert "pardes-model/a/passage-table.bin" in names and "pardes-model/b/passage-table.bin" not in names
+        # The release's notes say what the table gives (efrul/Pardes's semantic-model/release_notes.py)
+        assert manifest["passageTable"] is True
+    with tempfile.TemporaryDirectory() as t:
+        manifest, _ = packed(Path(t), joint(Path(t) / "model"), 6)
+        assert "passageTable" not in manifest
 
 
 def test_a_passage_table_of_another_model_or_another_file_is_refused():
