@@ -1,7 +1,7 @@
 """package_pack.py on small made-up models and an index: the files a pack holds, of a model of one part and of two
 (joint_model.py, format 2), the model's format in the manifest, the files checked against their pardes-model.json, a
-model's passage table beside it (highlight_table.py), the licence of every model the pack's model started from, and
---verify.
+model's passage table beside it (highlight_table.py), the licence of every model the pack's model started from,
+--verify, and the small update from an earlier pack (--update-from).
 
     python test_package_pack.py      (or pytest)
 """
@@ -165,6 +165,110 @@ def test_a_base_without_a_checked_licence_is_refused():
     with tempfile.TemporaryDirectory() as t:
         assert "someone/model has no checked licence" in refused(joint(Path(t) / "model", "someone/model"))
         assert "someone/model has no checked licence" in refused(model(Path(t) / "one", "tuned@abc/x", "someone/model"))
+
+
+def installed(root: Path, source: Path, lucene: Path, number: int) -> Path:
+    """The pack of [source] and [lucene] as the app keeps it beside a library: its two folders, and its number and
+    model in pardes-model/pardes-pack.json."""
+    for name, path in p.members(source, lucene):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(path.read_bytes())
+    ident = json.loads((source / "pardes-model.json").read_text("utf-8"))["id"]
+    (root / "pardes-model" / "pardes-pack.json").write_text(json.dumps({"pack": number, "model": ident}), "utf-8")
+    return root
+
+
+def update_of(out: Path, base: int) -> tuple[dict, list[str]]:
+    """The update from pack [base] in [out]: its description, and its other files."""
+    data = zstandard.ZstdDecompressor().decompressobj().decompress((out / p.update_name(base)).read_bytes())
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        names = tar.getnames()
+        assert names[0] == "pardes-update.json"
+        return json.loads(tar.extractfile(names[0]).read().decode("utf-8")), names[1:]
+
+
+def test_a_pack_that_adds_a_passage_table_comes_with_a_small_update_from_the_pack_before():
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        source = joint(root / "model")
+        ident = json.loads((source / "pardes-model.json").read_text("utf-8"))["id"]
+        lucene = index(root / "pardes.vec.lucene", ident)
+        before = installed(root / "pack6", source, lucene, 6)
+        # A file the earlier pack held and this one does not
+        (before / "pardes-model" / "a" / "old-notes.txt").write_text("gone", "utf-8")
+        tabled(source / "a")
+        out = root / "pack"
+        args = argparse.Namespace(model=source, index=lucene, library=LIBRARY, pack=7, lines=7, out=out,
+                                  update_from=[before])
+        p.package(args)
+        manifest = json.loads((out / p.MANIFEST).read_text("utf-8"))
+        update = out / "pardes-semantic.update-from-6.tar.zst"
+        assert manifest["updates"] == [{"from": 6, "file": update.name, "size": update.stat().st_size, "sha256": sha(update)}]
+        described, names = update_of(out, 6)
+        assert names == ["pardes-model/a/pardes-model.json", "pardes-model/a/passage-table.bin"]
+        assert described == {"formatVersion": 1, "from": 6, "pack": 7, "model": ident, "dimension": 384,
+                             "library": LIBRARY, "lines": 7, "removed": ["pardes-model/a/old-notes.txt"]}
+        # The bundle is what it would be without the update
+        p.verify(argparse.Namespace(verify=out, model=source, index=lucene))
+        assert json.loads((out / p.MANIFEST).read_text("utf-8")) == manifest
+
+
+def test_an_update_is_added_to_a_pack_already_packed_and_its_bundle_stays():
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        source = model(root / "model", "tuned@abc1234/pardes-clean-1")
+        lucene = index(root / "pardes.vec.lucene", "tuned@abc1234/pardes-clean-1")
+        before = installed(root / "pack6", source, lucene, 6)
+        tabled(source)
+        out = root / "pack"
+        p.package(argparse.Namespace(model=source, index=lucene, library=LIBRARY, pack=7, lines=7, out=out))
+        packed_before = json.loads((out / p.MANIFEST).read_text("utf-8"))
+        assert "updates" not in packed_before
+        bundle = sha(out / p.NAME)
+        p.verify(argparse.Namespace(verify=out, model=source, index=lucene, update_from=[before]))
+        manifest = json.loads((out / p.MANIFEST).read_text("utf-8"))
+        assert [u["from"] for u in manifest["updates"]] == [6]
+        assert {k: v for k, v in manifest.items() if k != "updates"} == packed_before
+        assert sha(out / p.NAME) == bundle
+        assert update_of(out, 6)[1] == ["pardes-model/pardes-model.json", "pardes-model/passage-table.bin"]
+        # An update that is not the manifest's is refused
+        (out / p.update_name(6)).write_bytes(b"another file")
+        try:
+            p.verify(argparse.Namespace(verify=out, model=source, index=lucene))
+        except SystemExit as e:
+            assert "its size or sha256 is not the manifest's" in str(e)
+        else:
+            raise AssertionError("verified")
+
+
+def no_update(source: Path, lucene: Path, base: Path, number: int = 7) -> str:
+    with tempfile.TemporaryDirectory() as t:
+        out = Path(t)
+        manifest = {"pack": number, "dimension": 384, "library": LIBRARY, "lines": 7,
+                    "model": json.loads((source / "pardes-model.json").read_text("utf-8"))["id"]}
+        try:
+            p.write_update(out, manifest, p.members(source, lucene), base)
+        except SystemExit as e:
+            return str(e)
+    return ""
+
+
+def test_no_small_update_when_the_index_differs_or_the_earlier_pack_is_not_one():
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        source = model(root / "model", "tuned@abc1234/pardes-clean-1")
+        lucene = index(root / "pardes.vec.lucene", "tuned@abc1234/pardes-clean-1")
+        before = installed(root / "pack6", source, lucene, 6)
+        assert "Nothing differs from pack 6" in no_update(source, lucene, before)
+        tabled(source)
+        assert no_update(source, lucene, before) == ""
+        assert "is pack 6, not an earlier one than pack 6" in no_update(source, lucene, before, number=6)
+        (lucene / "_0.vec").write_bytes(os.urandom(5000))
+        assert "pardes.vec.lucene/_0.vec differs from pack 6's" in no_update(source, lucene, before)
+        other = installed(root / "other", model(root / "m2", "tuned@fffffff/pardes-clean-1"), lucene, 5)
+        assert "is a pack of tuned@fffffff/pardes-clean-1" in no_update(source, lucene, other)
+        (before / "pardes-model" / "pardes-pack.json").unlink()
+        assert "pardes-pack.json is missing" in no_update(source, lucene, before)
 
 
 if __name__ == "__main__":

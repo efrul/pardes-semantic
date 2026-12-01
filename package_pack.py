@@ -11,6 +11,15 @@ its lines.
     python package_pack.py --model build/model-student --index pardes.vec.lucene --library v3-20261012193827 \
         --pack 2 --out build/pack
     python package_pack.py --verify build/pack --model build/model-student --index pardes.vec.lucene
+    python package_pack.py --verify build/pack --model ... --index ... --update-from build/pack6
+
+--update-from names an earlier pack, unpacked as it is installed (pardes-model/ with the pardes-pack.json the app and
+the release's zips keep in it, and pardes.vec.lucene/). When the pack differs from it by files of pardes-model/ alone,
+its index the same file for file, a small update is written beside the bundle, `pardes-semantic.update-from-<N>.tar.zst`
+(N the earlier pack's number): its description first (pardes-update.json: the pack it is for, the pack it makes, and the
+earlier pack's files that are gone), then the files that are new or changed. The manifest lists it (updates: from, file,
+size, sha256), and an app that holds pack N downloads it in place of the bundle: pack 7 was pack 6 with a passage
+table, 16 MB of its 1.93 GB. With --verify, the update is added to a pack already packed, whose bundle stays as it is.
 
 The archive holds pardes-model/ (pardes-model.json, the ONNX model, tokenizer.json, and NOTICE.md from here) and
 pardes.vec.lucene/ (without its write.lock), as they go next to seforim.db. Of a model of two parts (joint_model.py,
@@ -24,6 +33,7 @@ against the manifest and every file against its source.
 
 import argparse
 import hashlib
+import io
 import json
 import sys
 import tarfile
@@ -37,6 +47,11 @@ from pardes_semantic.bases import BASES, DICTA, LICENSES
 HERE = Path(__file__).resolve().parent
 NAME = "pardes-semantic.tar.zst"
 MANIFEST = NAME + ".manifest.json"
+# A small update's description, its first file (efrul/Pardes's SemanticPack.UPDATE_INFO_NAME)
+UPDATE_INFO = "pardes-update.json"
+# What the app keeps in an installed pack's model folder, and the release's zips carry: the pack's number and model
+PACK_INFO = "pardes-pack.json"
+FOLDERS = ("pardes-model", "pardes.vec.lucene")
 # SeforimLibrary's split: GitHub caps a release asset at 2 GiB
 PART_BYTES = 2_040_109_465
 LEVEL = 9  # the int8 vectors: half their size from level 3 on, and level 19 is 20 times slower for 1% more
@@ -164,6 +179,121 @@ class Parts:
             p.with_name(p.name + ".old").unlink()
 
 
+def update_name(base: int) -> str:
+    """The update's file for one who holds the pack [base] (efrul/Pardes's SemanticPack.updateBase reads the number)."""
+    return f"pardes-semantic.update-from-{base}.tar.zst"
+
+
+def add_file(tar: tarfile.TarFile, name: str, path: Path) -> int:
+    """[path] into [tar] as [name], owned by no one; its size."""
+    info = tar.gettarinfo(str(path), arcname=name)
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    with path.open("rb") as f:
+        tar.addfile(info, f)
+    return info.size
+
+
+def write_update(out: Path, manifest: dict, files: list[tuple[str, Path]], base: Path) -> dict:
+    """The small update that makes the earlier pack unpacked in [base] the pack of [files] and [manifest], written in
+    [out]; what the manifest lists of it. Refused when the two differ outside pardes-model/: the index is most of a
+    pack, and the app keeps the installed one."""
+    info = base / FOLDERS[0] / PACK_INFO
+    if not info.is_file():
+        sys.exit(f"{info} is missing: an earlier pack as it is installed, or as the release's zips unpack")
+    held = json.loads(info.read_text("utf-8"))
+    if held["model"] != manifest["model"]:
+        sys.exit(f"{base} is a pack of {held['model']}, this one is of {manifest['model']}: no small update")
+    if held["pack"] >= manifest["pack"]:
+        sys.exit(f"{base} is pack {held['pack']}, not an earlier one than pack {manifest['pack']}")
+    theirs = {p.relative_to(base).as_posix(): p for folder in FOLDERS for p in sorted((base / folder).rglob("*"))
+              if p.is_file() and p.name not in ("write.lock", PACK_INFO)}
+    changed = [(name, path) for name, path in files if name not in theirs or sha256(theirs[name]) != sha256(path)]
+    removed = sorted(set(theirs) - {name for name, _ in files})
+    outside = [name for name in [name for name, _ in changed] + removed if not name.startswith(FOLDERS[0] + "/")]
+    if outside:
+        sys.exit(f"{outside[0]} differs from pack {held['pack']}'s: no small update, the index is not the same")
+    if not changed and not removed:
+        sys.exit(f"Nothing differs from pack {held['pack']}: no update to write")
+    described = {"formatVersion": 1, "from": held["pack"],
+                 **{key: manifest[key] for key in ("pack", "model", "dimension", "library", "lines")}, "removed": removed}
+    path = out / update_name(held["pack"])
+    whole = hashlib.sha256()
+
+    class Hashing:
+        def __init__(self, file):
+            self.file = file
+
+        def write(self, data):
+            whole.update(data)
+            return self.file.write(data)
+
+    # Small enough for the slowest level
+    zstd = zstandard.ZstdCompressor(level=19, threads=-1, write_checksum=True)
+    with path.open("wb") as raw, zstd.stream_writer(Hashing(raw), closefd=False) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
+            text = (json.dumps(described, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            entry = tarfile.TarInfo(UPDATE_INFO)
+            entry.size = len(text)
+            tar.addfile(entry, io.BytesIO(text))
+            for name, source in changed:
+                print(f"{add_file(tar, name, source):>12} {name}")
+    for name in removed:
+        print(f"{'removed':>12} {name}")
+    size = path.stat().st_size
+    print(f"{size} bytes -> {path.name}, for one who holds pack {held['pack']}")
+    return {"from": held["pack"], "file": path.name, "size": size, "sha256": whole.hexdigest()}
+
+
+def add_updates(out: Path, manifest: dict, files: list[tuple[str, Path]], bases: list[Path]) -> None:
+    """An update from each earlier pack in [bases] written in [out] and listed in [manifest], which is written again;
+    an update from a pack it already lists one from is replaced."""
+    if not bases:
+        return
+    for base in bases:
+        update = write_update(out, manifest, files, base)
+        listed = [u for u in manifest.get("updates", []) if u["from"] != update["from"]]
+        manifest["updates"] = sorted(listed + [update], key=lambda u: u["from"])
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
+
+
+def verify_updates(folder: Path, manifest: dict, sources: dict[str, Path]) -> None:
+    """Each update the manifest lists, as it says: its size and sha256, its description first and for this pack, and
+    each of its files a file of the pack's model, as its source."""
+    for update in manifest.get("updates", []):
+        path = folder / update["file"]
+        if path.name != update_name(update["from"]) or not path.is_file():
+            sys.exit(f"{update['file']}: not the update from pack {update['from']}, or missing")
+        if path.stat().st_size != update["size"] or sha256(path) != update["sha256"]:
+            sys.exit(f"{path.name}: its size or sha256 is not the manifest's")
+        expected = {key: manifest[key] for key in ("pack", "model", "dimension", "library", "lines")}
+        described = None
+        names = 0
+        with path.open("rb") as raw, tarfile.open(fileobj=zstandard.ZstdDecompressor().stream_reader(raw), mode="r|") as tar:
+            for info in tar:
+                if described is None:
+                    if info.name != UPDATE_INFO:
+                        sys.exit(f"{path.name} does not start with {UPDATE_INFO}")
+                    described = json.loads(tar.extractfile(info).read().decode("utf-8"))
+                    if described["from"] != update["from"] or {key: described.get(key) for key in expected} != expected:
+                        sys.exit(f"{path.name} is not described as an update from pack {update['from']} to this pack")
+                    continue
+                source = sources.get(info.name)
+                if source is None or not info.name.startswith(FOLDERS[0] + "/") or info.name in described["removed"]:
+                    sys.exit(f"{path.name}: {info.name} is not a file of the pack's model")
+                h = hashlib.sha256()
+                f = tar.extractfile(info)
+                while block := f.read(CHUNK):
+                    h.update(block)
+                if h.hexdigest() != sha256(source):
+                    sys.exit(f"{path.name}: {info.name} differs from {source}")
+                names += 1
+        if described is None:
+            sys.exit(f"{path.name} is empty")
+        print(f"{path.name}: {names} file(s) as their sources, {len(described['removed'])} removed, "
+              f"for one who holds pack {update['from']}")
+
+
 def package(args) -> None:
     files, bases = described(args.model, args.index)
     spec = json.loads((args.model / "pardes-model.json").read_text("utf-8"))
@@ -186,12 +316,7 @@ def package(args) -> None:
     with zstd.stream_writer(Hashing(), closefd=False) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
             for name, path in files:
-                info = tar.gettarinfo(str(path), arcname=name)
-                info.uid = info.gid = 0
-                info.uname = info.gname = ""
-                with path.open("rb") as f:
-                    tar.addfile(info, f)
-                print(f"{info.size:>12} {name}")
+                print(f"{add_file(tar, name, path):>12} {name}")
     listed = parts.close()
     size = sum(p["size"] for p in listed)
     manifest = {"formatVersion": 1, "file": NAME, "size": size, "sha256": whole.hexdigest(), "parts": listed,
@@ -202,6 +327,7 @@ def package(args) -> None:
         manifest["passageTable"] = True
     (args.out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
     print(f"{size} bytes in {len(listed)} file(s) -> {args.out}")
+    add_updates(args.out, manifest, files, getattr(args, "update_from", None) or [])
 
 
 def verify(args) -> None:
@@ -234,7 +360,8 @@ def verify(args) -> None:
                     sys.exit(f"{self.expected[0]}: its sha256 is not the manifest's")
                 self.file = None
 
-    sources = dict(members(args.model, args.index))
+    files = members(args.model, args.index)
+    sources = dict(files)
     seen = set()
     raw = Concatenated()
     stream = zstandard.ZstdDecompressor().stream_reader(raw)
@@ -259,6 +386,9 @@ def verify(args) -> None:
     if whole.hexdigest() != manifest["sha256"]:
         sys.exit("The bundle's sha256 is not the manifest's")
     print(f"{len(seen)} files, as their sources; {len(manifest['parts'])} part(s) and the bundle as the manifest says")
+    # The bundle is the sources': an update from them is an update to it
+    add_updates(args.verify, manifest, files, getattr(args, "update_from", None) or [])
+    verify_updates(args.verify, manifest, sources)
 
 
 def main() -> None:
@@ -270,6 +400,8 @@ def main() -> None:
     ap.add_argument("--lines", type=int, default=0, help="the index's vectors")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--verify", type=Path, help="check a packed folder against the model and the index")
+    ap.add_argument("--update-from", type=Path, action="append",
+                    help="an earlier pack, unpacked as installed: a small update from it is written and listed")
     args = ap.parse_args()
     if args.verify:
         verify(args)
