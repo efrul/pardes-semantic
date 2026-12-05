@@ -28,6 +28,11 @@ tune's rows are questions, searches and statements, so a kind of passage was onl
 --matryoshka trains the vector's first dimensions too, each a vector of its own (MatryoshkaLoss over the same loss):
 TRAINING_PLAN.md's teacher v2 (768,512,384,256), whose first 384 can be measured against the 384 of the student.
 
+--share trains on a part of the rows: that share of the links' pairs and of each --questions and --more file, chosen
+by their queries (a search's lines stay or leave together), the same for the same share, and a smaller share's rows
+all within a larger one's. A learning curve: the same recipe on half the material tells whether more material of the
+same kind is worth making (eval-pool/results-material.md).
+
 Writes a sentence-transformers directory that export_onnx.py --source and embed_corpus.py --source take.
 """
 
@@ -69,6 +74,17 @@ def negatives_column(rows: list[dict], spare: list[str], seed: int = 0) -> list[
             negative = pool[rng.randrange(len(pool))]
         column.append(negative)
     return column
+
+
+def share_of(rows: list[dict], share: float, seed: int = 0) -> list[dict]:
+    """[share] of [rows], chosen by their queries: the rows of one query stay or leave together, and the queries are
+    taken from one shuffled order, so that a smaller share's rows are all among a larger one's."""
+    if share >= 1:
+        return rows
+    anchors = sorted({r["anchor"] for r in rows})
+    random.Random(seed).shuffle(anchors)
+    kept = set(anchors[:round(len(anchors) * share)])
+    return [r for r in rows if r["anchor"] in kept]
 
 
 def precision(gpu: bool) -> dict[str, bool]:
@@ -145,6 +161,8 @@ def main() -> None:
                     help="with --negatives: a row without a hard negative takes another row's passage, not one of the "
                          "links' pairs past --limit")
     ap.add_argument("--matryoshka", help="the dimensions the loss trains as vectors of their own, e.g. 768,512,384,256")
+    ap.add_argument("--share", type=float, default=1.0,
+                    help="train on this share of the links' pairs and of each --questions and --more file (0.5: half)")
     ap.add_argument("--save-steps", type=int, default=200, help="checkpoint every N steps (resumed automatically)")
     ap.add_argument("--deadline", type=float, default=0, help="Unix time to stop by, saving the model (0: none)")
     ap.add_argument("--keep-checkpoints", type=int, default=2,
@@ -162,13 +180,14 @@ def main() -> None:
     spare = [r["positive"] for r in rows[args.limit:]] if args.limit and not args.row_negatives else []
     if args.limit:
         rows = rows[:args.limit]
+    rows = share_of(rows, args.share)
     links = len(rows)
     for path in args.questions:
-        questions = [json.loads(line) for line in path.open(encoding="utf-8")]
+        questions = share_of([json.loads(line) for line in path.open(encoding="utf-8")], args.share)
         rows += questions * args.question_repeat
         print(f"{len(questions)} questions of {path.name}, {args.question_repeat} times each")
     for path in args.more:
-        more = [json.loads(line) for line in path.open(encoding="utf-8")]
+        more = share_of([json.loads(line) for line in path.open(encoding="utf-8")], args.share)
         rows += more
         print(f"{len(more)} pairs of {path.name}")
     columns = {"anchor": [r["anchor"] for r in rows], "positive": [r["positive"] for r in rows]}

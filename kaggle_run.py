@@ -172,6 +172,9 @@ elif STAGE == "tune":
     negatives = "--negatives" if OPTIONS.get("negatives") else ""
     negatives += " --row-negatives" if OPTIONS.get("row_negatives") else ""
     lr = f"--lr {OPTIONS['lr']}" if OPTIONS.get("lr") else ""
+    # A part of the rows, or more than one pass over them: the learning curve of eval-pool/results-material.md
+    lr += f" --share {OPTIONS['share']}" if OPTIONS.get("share") else ""
+    lr += f" --epochs {OPTIONS['epochs']}" if OPTIONS.get("epochs", 1.0) != 1.0 else ""
     sh(f"python train_model.py --source {start} --pairs {pairs} --limit {OPTIONS['links']} "
        f"{questions} --question-repeat {OPTIONS['repeat']} {more} {negatives} {lr} {MATRYOSHKA} --out {OUT}/tuned "
        f"--batch-size {OPTIONS['batch']} --mini-batch 16 --deadline {DEADLINE - OPTIONS.get('reserve', 45) * 60} --keep-checkpoints 1")
@@ -444,7 +447,7 @@ def push(stage: str, opts: argparse.Namespace) -> None:
     name = opts.as_ or stage
     kernels = kernels_of(opts)
     options = {"hours": opts.hours, "reserve": opts.reserve, "pairs": opts.pairs, "batch": opts.batch, "texts": opts.texts, "distill_batch": opts.distill_batch,
-               "layers": opts.layers, "epochs": opts.epochs,
+               "layers": opts.layers, "epochs": opts.epochs, "share": opts.share,
                "chosen": opts.chosen, "weight": opts.weight, "release": opts.release, "links": opts.links,
                "repeat": opts.repeat, "teacher": opts.teacher, "models": opts.models,
                "rank": opts.rank, "model_release": opts.model_release,
@@ -626,7 +629,11 @@ def main() -> None:
     ap.add_argument("--layers", type=int, default=7,
                     help="distill: the student's layers (distill_model.py --layers; the app's students have 7)")
     ap.add_argument("--epochs", type=float, default=1.0,
-                    help="distill: passes over its texts (distill_model.py --epochs; the app's students had 1)")
+                    help="distill: passes over its texts (distill_model.py --epochs; the app's students had 1); tune: "
+                         "over its rows (train_model.py --epochs)")
+    ap.add_argument("--share", type=float,
+                    help="tune: train on this share of the links' pairs and of each file's rows (train_model.py "
+                         "--share: 0.5 is the learning curve's half)")
     ap.add_argument("--chosen", choices=("base", "teacher", "student", "tuned"), default="student",
                     help="embed: the model (tuned: tune's, or with --from tune=<name> a kernel run under that name)")
     ap.add_argument("--model-release",
