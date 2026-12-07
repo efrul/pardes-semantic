@@ -21,7 +21,9 @@
      נכנס לאינדקס בגודל של היום, וההטלה בתוך המודל.
   3. **בחיפושים האמיתיים BEREL לבדו אינו נופל מהשילוב של חבילה 6** ([`eval-pool/results-material.md`](eval-pool/results-material.md),
      סעיף 5): 639 מול 633 טובות ראשונות מ־1,039 (62 מול 56, בתוך הרעש), ו־NDCG@10 גבוה ב־0.0168, מעל הרעש. במבחנים
-     הנקיים השילוב עדיין עדיף ([`eval-pool/results-one-model.md`](eval-pool/results-one-model.md)).
+     הנקיים השילוב עדיין עדיף ([`eval-pool/results-one-model.md`](eval-pool/results-one-model.md)). כך גם המודל של
+     החבילה, `berel3-p384`: 635 מול 633 (61 מול 59), ו־NDCG@10 גבוה ב־0.0185
+     ([`eval-pool/results-single.md`](eval-pool/results-single.md), סעיף 6).
   4. **המשוב של 5.12** (346 חבילות): 227 חיפושים מדורגים שאף מודל לא למד מהם, כמבחן נוסף, ו־480 זוגות לאימון במקום 244
      ([`eval-pool/results-material.md`](eval-pool/results-material.md), סעיף 9).
   5. **המקורות בחוץ** (אוצריא, קרית חנה, 7.12): אין נתונים חדשים ללמוד מהם (סעיף 4).
