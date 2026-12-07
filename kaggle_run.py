@@ -19,6 +19,8 @@
     #   one of the two, as tune left it (BEREL: 12 layers, its own vocabulary), learning what the two give together
     python kaggle_run.py push embed --chosen student --release v3-20261012193827   # the library's vectors, its model
     #   (--short-merge 8 --strip-number: its lines as pack 3's index holds them)
+    #   (--as embedp --chosen tuned --from tune=berel2 --project build/berel2-p384: BEREL alone, its 768 dimensions
+    #   in an index of 384, by project_model.py's Dense)
     python kaggle_run.py push int8                 # those vectors as int8 (a quarter of the size), with the model
     python kaggle_run.py output int8               # -> VectorIndexBuilder --vectors .../vectors-int8
     python kaggle_run.py push tune --as tune2 --model-release student-695cbe2 --questions ... --negatives
@@ -211,6 +213,19 @@ elif STAGE == "embed":
     chosen = OPTIONS["chosen"]
     stage_of = {"teacher": "train", "student": "distill", "tuned": "tune"}  # --from: a kernel run under another name
     source = None if chosen == "base" else find_input(stage_of[chosen], chosen)
+    if OPTIONS.get("project"):
+        # A model of more dimensions than the index holds (BEREL's 768), as one model in an index of today's size: its
+        # vectors' first principal directions as a Dense at its end (project_model.py), fitted and measured before the
+        # push. The Dense travels in the stage's dataset; the folder made here is that same model (--expect its id),
+        # and is kept: the vectors and the query model are this model's
+        projected = f"{OUT}/{OPTIONS['project']['name']}"
+        os.makedirs(f"{TMP}/dense", exist_ok=True)
+        sh(f"cp {find_data('dense-config.json')} {TMP}/dense/config.json && "
+           f"cp {find_data('dense-model.safetensors')} {TMP}/dense/model.safetensors && "
+           f"cp {find_data('projection-info.json')} {TMP}/projection-info.json")
+        sh(f"python project_model.py --source {source} --dense {TMP}/dense --expect '{OPTIONS['project']['id']}' "
+           f"--out {projected}")
+        source = projected
     src = f"--source {source}" if source else ""
     # The query model first: an export that fails its checks stops the stage in minutes, not after the embedding
     model_dir = f"{OUT}/model-{chosen}"
@@ -488,6 +503,17 @@ def push(stage: str, opts: argparse.Namespace) -> None:
         if opts.teacher_embeddings:
             files["teacher-embeddings.npy"] = opts.teacher_embeddings
         datasets.append(upload(name, files, opts.dry_run))
+    if opts.project:
+        if stage != "embed" or opts.chosen == "base":
+            sys.exit("--project is embed's, for a model of this pipeline (--chosen teacher, student or tuned)")
+        # The Dense alone travels (1.2 MB), with the id of the model it makes: the kernel puts it at the end of the
+        # same model, from the chosen stage's output, and refuses another id
+        info = opts.project / "projection-info.json"
+        modules = json.loads((opts.project / "modules.json").read_text("utf-8"))
+        dense = opts.project / next(m["path"] for m in modules if m["type"].endswith(".Dense"))
+        datasets.append(upload(name, {"dense-config.json": dense / "config.json", "projection-info.json": info,
+                                      "dense-model.safetensors": dense / "model.safetensors"}, opts.dry_run))
+        options["project"] = {"name": opts.project.name, "id": json.loads(info.read_text("utf-8"))["model"]}
     if stage == "joint" and len((opts.joint or "").split(",")) != 2:
         sys.exit("joint needs --joint <embed kernel>,<embed kernel> (embed,embedb: tune14's vectors, then BEREL's)")
     if stage == "patch" and not (opts.model_release and opts.release):
@@ -636,6 +662,10 @@ def main() -> None:
                          "--share: 0.5 is the learning curve's half)")
     ap.add_argument("--chosen", choices=("base", "teacher", "student", "tuned"), default="student",
                     help="embed: the model (tuned: tune's, or with --from tune=<name> a kernel run under that name)")
+    ap.add_argument("--project", type=Path,
+                    help="embed: project_model.py's folder of the chosen model (build/berel2-p384: BEREL's 768 "
+                         "dimensions as 384, one model in an index of today's size). Its Dense is put at the end of "
+                         "the chosen model in the kernel, and the folder is kept in the output under the same name")
     ap.add_argument("--model-release",
                     help="patch, pool: the release tag of a model here (its <tag>.zip), e.g. student-695cbe2; pool ranks "
                          "by it as \"student\"")

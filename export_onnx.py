@@ -262,6 +262,10 @@ def main() -> int:
         "cleaner": CLEANER_ID,
         "hybridDenseWeight": args.hybrid_dense_weight,
     }
+    if known and known["hebrew_only"]:
+        # A model of Hebrew alone (BEREL): alone in a pack, it has nothing for a query without a Hebrew letter, as it
+        # is left out of a joint model's query vector then (joint_model.py's hebrewOnly, a list by part there)
+        manifest["hebrewOnly"] = True
     (out / "pardes-model.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8")
     shutil.copy(Path(__file__).parent / "NOTICE.md", out / "NOTICE.md")
     if known and known["copy"]:  # the licence's text, where it asks to travel with the model (Apache 2.0)
