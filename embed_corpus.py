@@ -50,6 +50,8 @@ def strip_number(text: str) -> str:
     return text
 # Lengths are measured this many texts at a time: the token lists of 3.5M lines at once are tens of GB of Python ints
 LENGTH_CHUNK = 20_000
+# The long lines are cut into windows this many at a time: each one's tokens are kept whole, with their places
+WINDOW_CHUNK = 2_000
 
 
 def lines_from_db(db: Path, min_words: int) -> tuple[list[int], list[str]]:
@@ -126,9 +128,9 @@ def windows_of(backend, ids: list[int], texts: list[str], prefix: str, stride: i
     if not 0 < stride <= room:
         sys.exit(f"--windows {stride}: from 1 to the {room} tokens of a window")
     w_ids, w_texts = [], []
-    for i in range(0, len(texts), LENGTH_CHUNK):
-        for line_id, text, (spans, word_ids) in zip(ids[i:i + LENGTH_CHUNK], texts[i:i + LENGTH_CHUNK],
-                                                     backend.tokens(texts[i:i + LENGTH_CHUNK])):
+    for i in range(0, len(texts), WINDOW_CHUNK):
+        for line_id, text, (spans, word_ids) in zip(ids[i:i + WINDOW_CHUNK], texts[i:i + WINDOW_CHUNK],
+                                                     backend.tokens(texts[i:i + WINDOW_CHUNK])):
             for start, end in later_windows(spans, word_ids, room, stride):
                 w_ids.append(line_id)
                 w_texts.append(prefix + text[start:end])
