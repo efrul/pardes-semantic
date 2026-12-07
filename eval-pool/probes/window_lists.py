@@ -73,7 +73,7 @@ def main() -> None:
     ap.add_argument("--spec", type=Path, required=True, action="append", help="pool_spec.py's pool.json; may repeat")
     ap.add_argument("--vectors", type=Path, required=True, help="the pack's vectors with windows: int8's vectors-int8")
     ap.add_argument("--model", type=Path, required=True, help="the pack's query model (pardes-model.json)")
-    ap.add_argument("--out", type=Path, help="each search's numbers, by its key")
+    ap.add_argument("--out", type=Path, help="by a search's key: its numbers, and its first lines (1: by a later window)")
     args = ap.parse_args()
     searches = {s["key"]: s["query"] for spec in args.spec for s in json.loads(spec.read_text("utf-8"))["searches"]}
     count, dim = (int(x) for x in (args.vectors / "meta.txt").read_text().split())
@@ -104,7 +104,8 @@ def main() -> None:
         per[key] = {"lines": len(lines), "windowRows": int((all_rows[i] >= own).sum()),
                     **{f"byWindow{k}": sum(by_window[:k]) for k in FIRST},
                     **{f"other{k}": len(set(lines[:k]) - set(without[:k])) for k in FIRST},
-                    "firstByWindow": by_window[0], "firstOther": lines[0] != without[0]}
+                    "firstByWindow": by_window[0], "firstOther": lines[0] != without[0],
+                    "first": [[line, int(by)] for line, by in zip(lines[:FIRST[-1]], by_window)]}
     if args.out:
         args.out.write_text(json.dumps(per) + "\n", "utf-8")
 
