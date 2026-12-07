@@ -10,6 +10,14 @@ TRAINING_PLAN.md (רישוי) and its credit in NOTICE.md first, then its entry 
 hebrew_only: a model of Hebrew alone, left out of a joint model's query vector when the query has no Hebrew letter
 (joint_model.py's hebrewOnly): BEREL's vector of an English search drew the joint one away from the lines, 0.6 of
 tune14's first ten kept against 7.8 without it (eval-pool/results-joint.md).
+
+OURS is the licence of what the project makes of a base and releases: a model trained here (fine-tuned, distilled),
+its conversion to ONNX, its passage table, the library's vectors and index computed with it, and a pack of these.
+Since 2026-12-07, the user's decision, that is CC BY-NC 4.0, for no commercial use: its text (licenses/<copy>) travels
+as LICENSE-<copy>, and a manifest's attribution ends with RELEASED. The base keeps its own licence, and its credit and
+its licence's text travel as before: CC BY 4.0 (section 3a4) and Apache 2.0 (section 4) let what is derived from them
+be released under other terms. What was released before that date stays under the licence it was released with, its
+base's. A base converted as it is (export_onnx.py without --source) is not the project's model, and keeps its own.
 """
 
 from pathlib import Path
@@ -29,6 +37,10 @@ BASES = {
             "about": "BEREL_3.0 של דיקטה, מודל שפה לעברית רבנית (Shmidman ואחרים, 2022, arXiv:2208.01875)",
             "hebrew_only": True},
 }
+
+OURS = {"spdx": "CC-BY-NC-4.0", "licence": "CC BY-NC 4.0", "url": "https://creativecommons.org/licenses/by-nc/4.0/",
+        "copy": "CC-BY-NC-4.0.txt"}
+RELEASED = f", and released under {OURS['licence']}"
 
 
 def credit(base: str) -> str:

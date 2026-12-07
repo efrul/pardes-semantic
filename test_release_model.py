@@ -1,5 +1,5 @@
 """release_model.py on small made-up model folders: the id the app checks, the shape, the account kept out, the zip
-and its parts, the notes, and the licence of the model's base.
+and its parts, the notes, the licence the model is released under and the licence of its base.
 
     python test_release_model.py      (or pytest)
 """
@@ -62,9 +62,17 @@ def test_onnx_model_checked_against_its_manifest():
         (d / "NOTICE.md").write_text("notice", "utf-8")
         manifest = {"id": "student@695cbe2/pardes-clean-1", "dimension": 384, "onnx": "model.int8.onnx",
                     "onnxSha256": r.sha256(d / "model.int8.onnx"), "tokenizer": "tokenizer.json",
-                    "tokenizerSha256": r.sha256(d / "tokenizer.json")}
+                    "tokenizerSha256": r.sha256(d / "tokenizer.json"), "license": "CC-BY-NC-4.0"}
         (d / "pardes-model.json").write_text(json.dumps(manifest), "utf-8")
         assert r.describe("student-onnx", d)["id"] == "student@695cbe2/pardes-clean-1"
+        # A model exported before the project's licence changed names its base's
+        (d / "pardes-model.json").write_text(json.dumps(manifest | {"license": "CC-BY-4.0"}), "utf-8")
+        try:
+            r.describe("student-onnx", d)
+            raise AssertionError("an ONNX model that names another licence was released")
+        except r.Refused as e:
+            assert "names the licence CC-BY-4.0, not CC-BY-NC-4.0" in str(e)
+        (d / "pardes-model.json").write_text(json.dumps(manifest), "utf-8")
         (d / "model.int8.onnx").write_bytes(b"other")
         try:
             r.describe("student-onnx", d)
@@ -146,7 +154,8 @@ def test_the_librarys_model_card_is_not_released():
         with zipfile.ZipFile(Path(t) / "release" / f"{tag}.zip") as z:
             card = z.read("tuned/README.md").decode("utf-8")
         assert sample not in card and OWNER not in card and "widget" not in card
-        assert "base_model: dicta-il/BEREL_3.0" in card and "license: apache-2.0" in card
+        assert "base_model: dicta-il/BEREL_3.0" in card and "license: cc-by-nc-4.0" in card
+        assert "(Apache 2.0), and released by the Pardes project under\n[CC BY-NC 4.0]" in card
         assert tag.split("-")[1] in card and "768 dimensions" in card
         # Released again from the same folder, its card names the same base
         assert r.base_of("tuned", d) == "dicta-il/BEREL_3.0"
@@ -190,10 +199,20 @@ def test_release_and_its_notes():
         assert (Path(t) / "meta" / "tag.txt").read_text("utf-8") == f"student-{short.split('@')[1]}"
         assert (Path(t) / "meta" / "title.txt").read_text("utf-8") == f"התלמיד · {short}"
         notes = (Path(t) / "meta" / "notes.md").read_text("utf-8")
-        assert model_id(d) in notes and "384 ממדים, 7 שכבות" in notes and "CC BY 4.0" in notes
+        assert model_id(d) in notes and "384 ממדים, 7 שכבות" in notes
+        # The licence the model is released under, then its base's
+        assert "מופץ לפי [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)" in notes
+        assert "שמופץ לפי [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)" in notes
+        assert "`student/LICENSE-CC-BY-NC-4.0.txt`, הטקסט של הרישיון. דיקטה" in notes
+        assert "NOTICE.md and LICENSE-CC-BY-NC-4.0.txt, the licence's text, travel with it" in notes
         assert "https://github.com/x/y/blob/abc123/kaggle_run.py" in notes and "{" not in notes.split("```")[0]
         sums = (Path(t) / "release" / "SHA256SUMS").read_text("utf-8").split()
         assert sums[1] == f"student-{short.split('@')[1]}.zip"
+        with zipfile.ZipFile(Path(t) / "release" / sums[1]) as z:
+            licence = z.read("student/LICENSE-CC-BY-NC-4.0.txt").decode("utf-8")
+            notice = z.read("student/NOTICE.md").decode("utf-8")
+            assert "license: cc-by-nc-4.0" in z.read("student/README.md").decode("utf-8")
+        assert licence.startswith("Attribution-NonCommercial 4.0 International") and "CC BY-NC 4.0" in notice
 
 
 def berel_model(root: Path, card: str | None = "base_model: dicta-il/BEREL_3.0") -> Path:
@@ -213,7 +232,7 @@ def berel_model(root: Path, card: str | None = "base_model: dicta-il/BEREL_3.0")
     return d
 
 
-def test_a_model_of_another_family_released_under_its_licence():
+def test_a_model_of_another_family_released_with_its_bases_credit_and_licence_text():
     with tempfile.TemporaryDirectory() as t:
         d = berel_model(Path(t))
         assert r.describe("tuned", d)["base"] == "dicta-il/BEREL_3.0"
@@ -226,12 +245,31 @@ def test_a_model_of_another_family_released_under_its_licence():
         notes = (Path(t) / "meta" / "notes.md").read_text("utf-8")
         assert "--start-hub dicta-il/BEREL_3.0" in notes and "בריצה `berel1`" in notes and "12 שכבות" in notes
         assert "[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)" in notes and "CC BY 4.0" not in notes
-        assert "`tuned/LICENSE-Apache-2.0.txt`" in notes and "neodictabert" not in notes
+        assert "מופץ לפי [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)" in notes
+        assert "`tuned/LICENSE-CC-BY-NC-4.0.txt`, הטקסט של הרישיון, ואת `tuned/LICENSE-Apache-2.0.txt`, הטקסט של " \
+               "הרישיון של BEREL_3.0. דיקטה" in notes and "neodictabert" not in notes
+        assert "LICENSE-CC-BY-NC-4.0.txt and LICENSE-Apache-2.0.txt, the two licences' texts, travel with it" in notes
         with zipfile.ZipFile(Path(t) / "release" / f"tuned-{short.split('@')[1]}.zip") as z:
             licence = z.read("tuned/LICENSE-Apache-2.0.txt").decode("utf-8")
+            own = z.read("tuned/LICENSE-CC-BY-NC-4.0.txt").decode("utf-8")
             notice = z.read("tuned/NOTICE.md").decode("utf-8")
         assert "Apache License" in licence and "Version 2.0, January 2004" in licence
+        assert own.startswith("Attribution-NonCommercial 4.0 International")
         assert "https://huggingface.co/dicta-il/BEREL_3.0" in notice
+
+
+def test_a_notice_from_before_the_licence_changed_is_refused():
+    with tempfile.TemporaryDirectory() as t:
+        d = berel_model(Path(t))
+        (d / "NOTICE.md").write_text("BEREL 3.0, https://huggingface.co/dicta-il/BEREL_3.0, Apache 2.0", "utf-8")
+        args = argparse.Namespace(model="tuned", folder=d, out=Path(t) / "release", meta=Path(t) / "meta", version="",
+                                  kernel="", note="", tag="", repo_url="https://github.com/x/y", commit="abc123",
+                                  part_bytes=r.PART_BYTES)
+        try:
+            r.release(args)
+            raise AssertionError("a model was released with a notice that does not name its licence")
+        except r.Refused as e:
+            assert "does not name CC BY-NC 4.0" in str(e)
 
 
 def test_a_base_without_a_checked_licence_refused():

@@ -21,7 +21,11 @@
   `git -C pardes submodule update --init SeforimLibrary`. לא `--recursive`: מהתת־מודולים של פרדס צריך רק את SeforimLibrary.
 - **רישיון:**
   - הקוד הוא חלק מפרדס ומופץ באותו רישיון: GNU AGPL v3 עם תנאי הייחוס הנוסף של זית (§7ב), ב־[LICENSE](LICENSE).
-  - המודלים נגזרים מהמודל של דיקטה ומופצים לפי CC BY 4.0, ב־[NOTICE.md](NOTICE.md). דיקטה אינם קשורים לפרדס.
+  - מה שיוצא מכאן (המודלים המאומנים, טבלאות הקטעים, הווקטורים, האינדקס והחבילות) מופץ מ־7.12.2026 לפי
+    [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): לכל שימוש שאינו מסחרי, עם קרדיט. מה שהופץ לפני כן
+    נשאר ברישיון שבו הופץ. הפרטים ב־[NOTICE.md](NOTICE.md).
+  - המודלים נגזרים מהמודלים של דיקטה, neodictabert-bilingual-embed‏ (CC BY 4.0) ו־BEREL_3.0‏ (Apache 2.0), והקרדיט להם
+    ב־[NOTICE.md](NOTICE.md). דיקטה אינם קשורים לפרדס.
 
 פרדס מבוסס על **זית מאת אליהו גמבש** ואינו מטעמו: הוא לא יצר אותו, אינו אחראי לו ואינו נותן לו תמיכה. שום דבר כאן אינו
 בא מהחיפוש הסמנטי של זית או מהמודל שלו.
@@ -190,7 +194,12 @@ is not responsible for it and does not support it.
 
 Powered by the technologies that drive Zayit — https://zayitapp.com/
 
-The model and anything derived from it (the fine-tuned and distilled models, the vectors) carry Dicta's CC BY 4.0: ship
-[NOTICE.md](NOTICE.md) with them and keep the attribution in the app. The models learned from the library's own texts
+What is made here and released from 2026-12-07 on (the fine-tuned and distilled models, their passage tables, the
+vectors, the index and the packs) is under CC BY-NC 4.0, for no commercial use: `OURS` in
+[pardes_semantic/bases.py](pardes_semantic/bases.py), and the text in
+[licenses/CC-BY-NC-4.0.txt](licenses/CC-BY-NC-4.0.txt). What was released before that date stays under the licence it
+was released with. The models are derived from Dicta's, neodictabert-bilingual-embed (CC BY 4.0) and BEREL_3.0
+(Apache 2.0): ship [NOTICE.md](NOTICE.md) and the licences' texts with them, and keep the attribution in the app. The
+models learned from the library's own texts
 (SeforimLibrary's, from Sefaria and Otzaria), whose licences are their sources'; the Bavli's text in the library, for
 one, is CC BY-NC ([TRAINING_PLAN.md](TRAINING_PLAN.md), רישוי).

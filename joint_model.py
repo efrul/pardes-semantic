@@ -6,9 +6,10 @@ by projection.f32 and normalized: as joint_vectors.py made the index. A part of 
 left out of a query without a Hebrew letter, its vector then zeros. Its id is the index's (joint-info.json), as the
 app requires of a pack.
 
-Its licence and credit are its parts' bases' (pardes_semantic/bases.py: CC BY 4.0 for Dicta's model, Apache 2.0 for
-BEREL), written in its manifest and in each part's, with this repository's NOTICE.md, which has to credit every base,
-and the text of a licence that asks to travel with the model (LICENSE-Apache-2.0.txt).
+Its licence is the one the project releases its models under (pardes_semantic/bases.py's OURS), written in its
+manifest and in each part's, with its text. Its credit is its parts' bases' (CC BY 4.0 for Dicta's model, Apache 2.0
+for BEREL), with this repository's NOTICE.md, which has to credit every base, and the text of a base's licence that
+asks to travel with the model (LICENSE-Apache-2.0.txt).
 
     python joint_model.py --a model-tuned-embed --b model-tuned-embedb --vectors vectors-joint --out build/model-joint
 
@@ -21,7 +22,7 @@ import json
 import shutil
 from pathlib import Path
 
-from pardes_semantic.bases import BASES, DICTA, LICENSES, credit
+from pardes_semantic.bases import BASES, DICTA, LICENSES, OURS, RELEASED, credit
 
 HERE = Path(__file__).resolve().parent
 
@@ -53,10 +54,12 @@ def main() -> None:
     args.out.mkdir(parents=True)
     for name, folder, spec, base in (("a", args.a, specs[0], bases[0]), ("b", args.b, specs[1], bases[1])):
         shutil.copytree(folder, args.out / name)
-        # A part exported before its base's licence was checked says "the base model's own": its base's, as here
+        # A part exported before 2026-12-07 names its base's licence, or "the base model's own": released from here,
+        # it is under the project's, after its base's credit as here
         attribution = spec["attribution"].split("; ", 1)
-        spec["license"] = BASES[base]["spdx"]
-        spec["attribution"] = "; ".join([credit(base)] + attribution[1:])
+        spec["license"] = OURS["spdx"]
+        spec["attribution"] = "; ".join([credit(base)] + [made.removesuffix(RELEASED) + RELEASED
+                                                          for made in attribution[1:]])
         (args.out / name / "pardes-model.json").write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", "utf-8")
         (args.out / name / "NOTICE.md").unlink(missing_ok=True)       # one NOTICE.md, this repository's, beside both
     shutil.copy2(args.vectors / "projection.f32", args.out / "projection.f32")
@@ -76,16 +79,17 @@ def main() -> None:
         "cleaner": a["cleaner"],
         "documentPrefix": a["documentPrefix"],
         "hybridDenseWeight": a.get("hybridDenseWeight", 1.0),
-        "license": " AND ".join(dict.fromkeys(BASES[base]["spdx"] for base in bases)),
+        "license": OURS["spdx"],
         "attribution": "; ".join(credit(base) for base in dict.fromkeys(bases))
                        + "; fine-tuned on the library's links, converted to ONNX and quantized to int8, and the two "
-                         f"models' vectors joined and projected to {joint['dimension']} dimensions by Pardes",
+                         f"models' vectors joined and projected to {joint['dimension']} dimensions by Pardes" + RELEASED,
     }
     (args.out / "pardes-model.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", "utf-8")
     shutil.copy2(HERE / "NOTICE.md", args.out / "NOTICE.md")
     for base in dict.fromkeys(bases):
         if BASES[base]["copy"]:
             shutil.copy2(LICENSES / BASES[base]["copy"], args.out / f"LICENSE-{BASES[base]['copy']}")
+    shutil.copy2(LICENSES / OURS["copy"], args.out / f"LICENSE-{OURS['copy']}")
     print(f"{manifest['id']}: {a['id']} and {b['id']}, {manifest['projectionShape']} -> {args.out}")
 
 

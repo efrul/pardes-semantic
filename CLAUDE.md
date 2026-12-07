@@ -60,8 +60,13 @@ Not `--recursive`: of Pardes's submodules only SeforimLibrary is needed.
   - קרית חנה's questions and answers: not passed on;
   - users' search histories and feedback packages: the inbox (`feedback/fetch.py`) is kept outside the repository.
 - **The models' licences:**
-  - Dicta's CC BY 4.0: `NOTICE.md` travels with every model. Pardes keeps a copy as `semantic-model/NOTICE.md`,
-    which Pardes for Android shows in its licences: a change here is made there too.
+  - What the project releases (the trained models, their passage tables, the vectors, the index, the packs) is under
+    CC BY-NC 4.0, for no commercial use: the user's decision of 2026-12-07 (`OURS` in `pardes_semantic/bases.py`,
+    `licenses/CC-BY-NC-4.0.txt`). What was released before it (the models up to `tuned-f65e398`, packs 2 to 7) stays
+    under the licence it was released with: never rewrite an earlier release's licence. The code stays AGPL v3.
+  - The bases keep their own licences (Dicta's CC BY 4.0, BEREL's Apache 2.0), which ask for their credit:
+    `NOTICE.md` travels with every model. Pardes keeps a copy as `semantic-model/NOTICE.md`, which Pardes for
+    Android shows in its licences: a change here is made there too.
   - The training data's licences and permissions are in `TRAINING_PLAN.md`, רישוי. A new source gets its line there,
     and its credit in `NOTICE.md`, before a model learns from it.
 - **Save the working data after every step:** a file no repository may hold (pairs, kept-out tests, what a miner

@@ -17,9 +17,12 @@ A sentence-transformers folder is released with a model card written here (CARD)
 rows of the training data (its widget, its usage example, its table of samples), and the library's lines, the
 questions and the users' searches are not published.
 
-The licence and credit are the model's base's (BASES): Dicta's neodictabert-bilingual-embed, or a model of another
-family the stage started from (kaggle_run.py --start-hub, as BEREL_3.0). A base without a checked licence is refused,
-and so is a release whose NOTICE.md does not credit its base.
+The licence is the one the project releases its models under (pardes_semantic/bases.py's OURS: CC BY-NC 4.0 since
+2026-12-07), and its text is zipped beside the model. The credit is the model's base's (BASES): Dicta's
+neodictabert-bilingual-embed, or a model of another family the stage started from (kaggle_run.py --start-hub, as
+BEREL_3.0), with the text of the base's licence where it asks for a copy. Refused: a base without a checked licence, a
+release whose NOTICE.md does not credit its base or does not name the licence, and an ONNX model whose manifest names
+another licence (one exported before that date: export it again).
 """
 
 import argparse
@@ -34,7 +37,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from pardes_semantic.bases import BASES, DICTA, LICENSES  # noqa: E402  the bases' licences and credits
+from pardes_semantic.bases import BASES, DICTA, LICENSES, OURS  # noqa: E402  the licences and credits
 from pardes_semantic.clean import CLEANER_ID  # noqa: E402
 
 # The model: its Kaggle stage, the folder of the stage's output, the folder in the zip, and its name on the release
@@ -87,16 +90,17 @@ USE_ONNX = """\
 
 LICENCE = """\
 **רישיון**
-המודל נגזר מ־[{name}](https://huggingface.co/{hub}) של דיקטה: \
-המרכז הישראלי לניתוח טקסטים, ומופץ לפי [{licence}]({url}). מי שמעביר אותו הלאה \
-מעביר גם את `{inner}/NOTICE.md`{copy}. דיקטה אינה ממליצה על פרדס. המודל אומן על הטקסטים של הספרייה (SeforimLibrary, מספריא \
+המודל מופץ לפי [{ours}]({ours_url}): מותר להשתמש בו, לשתף אותו ולשנות אותו, עם קרדיט לפרדס, לכל שימוש שאינו מסחרי. \
+הוא נגזר מ־[{name}](https://huggingface.co/{hub}) של דיקטה: המרכז הישראלי לניתוח טקסטים, שמופץ לפי \
+[{licence}]({url}). מי שמעביר אותו הלאה מעביר גם את `{inner}/NOTICE.md` ואת `{inner}/{own}`, הטקסט של הרישיון{copy}. \
+דיקטה אינה ממליצה על פרדס. המודל אומן על הטקסטים של הספרייה (SeforimLibrary, מספריא \
 ומאוצריא), והרישיונות של הטקסטים הם של המקורות שלהם. טקסט הבבלי שבספרייה, למשל, הוא ב־CC BY-NC.
 
 פרדס מבוסס על [זית](https://github.com/kdroidFilter/Zayit) מאת אליהו גמבש ואינו מטעמו: הוא לא יצר אותו, אינו אחראי לו \
 ואינו נותן לו תמיכה. המודל הוא של פרדס, ואינו בא מהחיפוש הסמנטי של זית.
 
-The model is derived from {name} by Dicta: The Israel Center for Text Analysis, and released \
-under {licence}; {travels}.
+The model is released by the Pardes project under {ours}, for no commercial use. It is derived from {name} by \
+Dicta: The Israel Center for Text Analysis, which is under {licence}; {travels}.
 """
 
 
@@ -111,8 +115,8 @@ pipeline_tag: sentence-similarity
 # {id}
 
 A model of Pardes's search by meaning (https://github.com/efrul/pardes-semantic): {shape}, derived from
-[{name}](https://huggingface.co/{hub}) by {by} and released under {licence}. `{id}` is the id the app's manifest and
-the vector index carry.
+[{name}](https://huggingface.co/{hub}) by {by} ({licence}), and released by the Pardes project under
+[{ours}]({ours_url}), for no commercial use. `{id}` is the id the app's manifest and the vector index carry.
 
 How it was trained, how to use it and what travels with it are in the notes of the release that holds it, and in
 NOTICE.md beside this file. The card sentence-transformers writes is left out: it prints rows of the training data.
@@ -199,6 +203,10 @@ def describe(model: str, folder: Path) -> dict:
                 raise Refused(f"{f.name} is missing or does not match pardes-model.json")
         if not (folder / "NOTICE.md").is_file():
             raise Refused(f"{folder} has no NOTICE.md")
+        if manifest.get("license") != OURS["spdx"]:
+            raise Refused(f"its pardes-model.json names the licence {manifest.get('license')}, not {OURS['spdx']}: a "
+                          "model exported before 2026-12-07, or a base converted as it is. Export the trained model "
+                          "again (export_onnx.py)")
         return {"id": manifest["id"], "dimension": manifest["dimension"], "layers": None,
                 "base": base_of(model, folder)}
     if not (folder / "modules.json").is_file() or not any(folder.rglob("*.safetensors")):
@@ -256,8 +264,8 @@ def write_card(model: str, folder: Path, info: dict) -> None:
     base = BASES[info["base"]]
     shape = f"{info['dimension']} dimensions" + (f", {info['layers']} layers" if info["layers"] else "")
     (folder / "README.md").write_text(CARD.format(
-        hub=info["base"], spdx=base["spdx"].lower(), id=info["id"], shape=shape, name=base["name"], by=base["by"],
-        licence=base["licence"]), "utf-8")
+        hub=info["base"], spdx=OURS["spdx"].lower(), id=info["id"], shape=shape, name=base["name"], by=base["by"],
+        licence=base["licence"], ours=OURS["licence"], ours_url=OURS["url"]), "utf-8")
 
 
 def pack(folder: Path, inner: str, extra: dict[str, Path], out: Path, tag: str,
@@ -311,6 +319,7 @@ def notes(model: str, info: dict, files: list[Path], digest: str, size: int, *, 
                        f"`--start-hub {info['base']}`, על הנתונים של השלב.")
     else:
         description = f"{DESCRIPTION[model]} המודל שממנו התחיל: {base['about']}."
+    own = f"LICENSE-{OURS['copy']}"
     copy = f"LICENSE-{base['copy']}" if base["copy"] else ""
     lines = []
     if note:
@@ -341,8 +350,10 @@ def notes(model: str, info: dict, files: list[Path], digest: str, size: int, *, 
                      f"`{digest}`.")
     lines += ["- `SHA256SUMS`: ה־sha256 של כל קובץ כאן (`sha256sum -c SHA256SUMS`).", "", LICENCE.format(
         inner=inner, name=base["name"], hub=info["base"], licence=base["licence"], url=base["url"],
-        copy=f" ואת `{inner}/{copy}`, הטקסט של הרישיון" if copy else "",
-        travels=f"NOTICE.md and {copy}, the licence's text, travel with it" if copy else "NOTICE.md travels with it")]
+        ours=OURS["licence"], ours_url=OURS["url"], own=own,
+        copy=f", ואת `{inner}/{copy}`, הטקסט של הרישיון של {base['name']}" if copy else "",
+        travels=(f"NOTICE.md, {own} and {copy}, the two licences' texts, travel with it" if copy else
+                 f"NOTICE.md and {own}, the licence's text, travel with it"))]
     return "\n".join(lines)
 
 
@@ -366,13 +377,15 @@ def release(args: argparse.Namespace) -> None:
         raise Refused(f"{tag} is not a tag")
     if args.kernel and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.kernel):
         raise Refused(f"{args.kernel} is not a kernel's name")
-    extra = {"NOTICE.md": HERE / "NOTICE.md"}
+    extra = {"NOTICE.md": HERE / "NOTICE.md", f"LICENSE-{OURS['copy']}": LICENSES / OURS["copy"]}
     if base["copy"]:
         extra[f"LICENSE-{base['copy']}"] = LICENSES / base["copy"]
-    # The NOTICE.md that travels with it (its own, or this repository's) credits its base
+    # The NOTICE.md that travels with it (its own, or this repository's) credits its base and names the licence
     notice = args.folder / "NOTICE.md" if (args.folder / "NOTICE.md").is_file() else extra["NOTICE.md"]
     if f"huggingface.co/{info['base']}" not in notice.read_text("utf-8"):
         raise Refused(f"the NOTICE.md released with it does not credit {info['base']}")
+    if OURS["licence"] not in notice.read_text("utf-8"):
+        raise Refused(f"the NOTICE.md released with it does not name {OURS['licence']}: a notice from before 2026-12-07")
     if base["about"]:
         name = f"{name}, מ־{base['name']}"
     files, digest, size = pack(args.folder, inner, extra, args.out, tag, args.part_bytes)
