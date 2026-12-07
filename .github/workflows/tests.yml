@@ -30,6 +30,7 @@ jobs:
           python test_release_model.py
           python feedback/test_collect.py
           python test_save_work.py
+          python test_windows.py
 
       # package_pack.py compresses the pack with zstandard
       - name: The pack's test

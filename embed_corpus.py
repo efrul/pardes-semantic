@@ -9,6 +9,13 @@ Writes the format SeforimLibrary's generator reads (`-PvectorsBin=`, BuildLucene
 app's VectorIndexBuilder too: ids.i64 (line ids, int64 LE), vecs.f32 (float32 LE, one row per id, L2-normalised),
 meta.txt ("<count> <dimension>"), plus embed-info.json (model, cleaner, backend, db release). An interrupted run picks
 up where it stopped: the order is deterministic (by length, then id) and the files are appended batch by batch.
+
+    # a line longer than the model reads also gets a vector for each later window of it, 384 tokens apart
+    python embed_corpus.py --db seforim.db --backend torch --device cuda --dtype float16 --windows 384 --out build/vectors
+
+With --windows the rows of the lines come first, as without it, and the windows' rows after them, each under its
+line's id: the index then holds several vectors for a long line, and the app's search keeps the closest
+(eval-pool/results-long-lines.md). embed-info.json's `windows` says how many rows they are.
 """
 
 import argparse
@@ -23,6 +30,7 @@ import numpy as np
 
 from pardes_semantic import model as m
 from pardes_semantic.clean import CLEANER_ID, clean
+from pardes_semantic.windows import later_windows
 
 MIN_WORDS = 3
 # A line's number in parentheses at its start, "(א)" of every verse, "(קיט)": out of its text with --strip-number
@@ -107,6 +115,26 @@ def lines_from_corpus(path: Path) -> tuple[list[int], list[str]]:
     return ids, texts
 
 
+def windows_of(backend, ids: list[int], texts: list[str], prefix: str, stride: int) -> tuple[list[int], list[str]]:
+    """The windows after the first of each of [texts] (a line's text after the model's [prefix]) that is longer than
+    the model reads, [stride] tokens apart (pardes_semantic/windows.py): each window's line id and its text, the prefix
+    before it. A line's first window is what its own vector is of."""
+    # The tokens of a window's text: the model's, less its special tokens and the prefix's
+    room = backend.manifest["documentMaxTokens"] - backend.special_tokens
+    if prefix:
+        room -= len(backend.tokens([prefix])[0][1])
+    if not 0 < stride <= room:
+        sys.exit(f"--windows {stride}: from 1 to the {room} tokens of a window")
+    w_ids, w_texts = [], []
+    for i in range(0, len(texts), LENGTH_CHUNK):
+        for line_id, text, (spans, word_ids) in zip(ids[i:i + LENGTH_CHUNK], texts[i:i + LENGTH_CHUNK],
+                                                     backend.tokens(texts[i:i + LENGTH_CHUNK])):
+            for start, end in later_windows(spans, word_ids, room, stride):
+                w_ids.append(line_id)
+                w_texts.append(prefix + text[start:end])
+    return w_ids, w_texts
+
+
 class OnnxBackend:
     def __init__(self, model_dir: Path, threads: int):
         import onnxruntime as ort
@@ -123,6 +151,7 @@ class OnnxBackend:
         self.model_id = self.manifest["id"]
         self.tokenizer.enable_truncation(self.manifest["documentMaxTokens"])
         self.tokenizer.enable_padding(pad_id=self.tokenizer.token_to_id("[PAD]"), pad_token="[PAD]")
+        self.special_tokens = self.tokenizer.num_special_tokens_to_add(False)
 
     def lengths(self, texts: list[str]) -> list[int]:
         self.tokenizer.no_padding()
@@ -131,6 +160,15 @@ class OnnxBackend:
             out += [len(e.ids) for e in self.tokenizer.encode_batch(texts[i:i + LENGTH_CHUNK])]
         self.tokenizer.enable_padding(pad_id=self.tokenizer.token_to_id("[PAD]"), pad_token="[PAD]")
         return out
+
+    def tokens(self, texts: list[str]) -> list[tuple[list[tuple[int, int]], list[int]]]:
+        """All the tokens of each text, none cut off: where each is in the text, and each one's word."""
+        self.tokenizer.no_padding()
+        self.tokenizer.no_truncation()
+        enc = self.tokenizer.encode_batch(texts, add_special_tokens=False)
+        self.tokenizer.enable_truncation(self.manifest["documentMaxTokens"])
+        self.tokenizer.enable_padding(pad_id=self.tokenizer.token_to_id("[PAD]"), pad_token="[PAD]")
+        return [(e.offsets, e.word_ids) for e in enc]
 
     def embed(self, texts: list[str]) -> np.ndarray:
         enc = self.tokenizer.encode_batch(texts)
@@ -147,6 +185,7 @@ class TorchBackend:
         self.dimension = self.loaded.embedder.dimension
         self.model_id = self.loaded.model_id
         self.manifest = {"documentMaxTokens": m.DOCUMENT_MAX_TOKENS, "documentPrefix": m.DOCUMENT_PREFIX}
+        self.special_tokens = self.loaded.tokenizer.num_special_tokens_to_add()
 
     def lengths(self, texts: list[str]) -> list[int]:
         out = []
@@ -154,6 +193,11 @@ class TorchBackend:
             enc = self.loaded.tokenizer(texts[i:i + LENGTH_CHUNK], truncation=True, max_length=m.DOCUMENT_MAX_TOKENS)
             out += [len(x) for x in enc["input_ids"]]
         return out
+
+    def tokens(self, texts: list[str]) -> list[tuple[list[tuple[int, int]], list[int]]]:
+        """All the tokens of each text, none cut off: where each is in the text, and each one's word."""
+        enc = self.loaded.tokenizer(texts, add_special_tokens=False, truncation=False, return_offsets_mapping=True)
+        return [(enc["offset_mapping"][i], enc.word_ids(i)) for i in range(len(texts))]
 
     def embed(self, texts: list[str]) -> np.ndarray:
         return m.embed(self.loaded, texts, m.DOCUMENT_MAX_TOKENS)
@@ -181,6 +225,13 @@ def main() -> int:
                     help="--short-merge: a number in parentheses at a line's start (\"(א)\" of every verse) left out")
     ap.add_argument("--changed-only", action="store_true",
                     help="--short-merge: only the lines whose text the merging changed, to patch an index's vectors")
+    ap.add_argument("--windows", type=int, default=0,
+                    help="a line longer than the model reads also gets a vector for each window of that length after its "
+                         "first, this many tokens apart, the last ending with the line; their rows follow the lines' "
+                         "(0: a line's start alone)")
+    ap.add_argument("--deadline", type=float, default=0,
+                    help="--windows: past this time (seconds since the epoch) no more windows are embedded, and the "
+                         "vectors are left without windows, a row for each line (a GPU session's hours)")
     args = ap.parse_args()
 
     backend = OnnxBackend(args.model, args.threads) if args.backend == "onnx" \
@@ -201,6 +252,19 @@ def main() -> int:
     order = sorted(range(len(ids)), key=lambda i: (lengths[i], ids[i]))
     if args.limit:
         order = order[:args.limit]
+    # The rows of the lines themselves; the windows' come after them
+    line_rows = len(order)
+    windows = {}
+    if args.windows:
+        # The lines that fill what the model reads may go on past it: their later windows, after every line's own row
+        full = [i for i in order if lengths[i] >= backend.manifest["documentMaxTokens"]]
+        w_ids, w_texts = windows_of(backend, [ids[i] for i in full], [texts[i][len(prefix):] for i in full], prefix,
+                                    args.windows)
+        windows = {"stride": args.windows, "lines": len(set(w_ids)), "rows": len(w_ids)}
+        lines = len(ids)
+        ids, texts, lengths = ids + w_ids, texts + w_texts, lengths + backend.lengths(w_texts)
+        order += sorted(range(lines, len(ids)), key=lambda i: (lengths[i], ids[i]))
+        print(f"{windows['lines']} lines longer than the model reads: {len(w_ids)} windows after their first", flush=True)
 
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -230,6 +294,9 @@ def main() -> int:
                  "shortLinesLeftOut": len(short_ids), "stripNumber": args.strip_number}
         # The lines that get no vector, for whoever patches an index with these vectors (merge_vectors.py)
         np.array(sorted(short_ids), dtype="<i8").tofile(out / "short-ids.i64")
+    if windows:
+        # The file's last rows: a consumer that wants a row for each line stops before them
+        info["windows"] = windows
     if args.db and (args.db.parent / "release_info.txt").exists():
         info["dbRelease"] = (args.db.parent / "release_info.txt").read_text().strip()
     (out / "embed-info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", "utf-8")
@@ -239,6 +306,8 @@ def main() -> int:
     with ids_path.open("ab") as fi, vecs_path.open("ab") as fv:
         i = done
         while i < len(order):
+            if args.deadline and i >= line_rows and time.time() > args.deadline:
+                break
             # As many lines as fit in the token budget once padded to the longest (the order is by length)
             j = i + 1
             while j < len(order) and (j - i + 1) * lengths[order[j]] <= args.batch_tokens:
@@ -255,6 +324,18 @@ def main() -> int:
                 rate = (written - done) / (time.time() - t0)
                 left = (len(order) - written) / rate if rate else 0
                 print(f"{written}/{len(order)}  {rate:.1f} lines/s  ~{left / 60:.0f} min left", flush=True)
+    if written < len(order):
+        # Out of time among the windows: a row for each line is what an index needs, and some lines' windows alone
+        # would be an index of neither kind
+        print(f"The deadline came after {written - line_rows} of {windows['rows']} windows: the vectors are left "
+              f"without windows", flush=True)
+        written = line_rows
+        with ids_path.open("r+b") as f:
+            f.truncate(written * 8)
+        with vecs_path.open("r+b") as f:
+            f.truncate(written * 4 * dim)
+        info["windowsCutOff"] = info.pop("windows")
+        (out / "embed-info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", "utf-8")
     (out / "meta.txt").write_text(f"{written} {dim}\n")
     print(f"Done: {written} vectors in {out} ({(time.time() - t0) / 60:.1f} min)")
     return 0

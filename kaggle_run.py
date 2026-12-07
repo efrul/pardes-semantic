@@ -21,6 +21,7 @@
     #   (--short-merge 8 --strip-number: its lines as pack 3's index holds them)
     #   (--as embedp --chosen tuned --from tune=berel2 --project build/berel2-p384: BEREL alone, its 768 dimensions
     #   in an index of 384, by project_model.py's Dense)
+    #   (--windows 384: the long lines' later windows too, 384 tokens apart, each a row under its line's id)
     python kaggle_run.py push int8                 # those vectors as int8 (a quarter of the size), with the model
     python kaggle_run.py output int8               # -> VectorIndexBuilder --vectors .../vectors-int8
     python kaggle_run.py push tune --as tune2 --model-release student-695cbe2 --questions ... --negatives
@@ -245,8 +246,11 @@ elif STAGE == "embed":
     # As the index of pack 3: short lines merged into the next, a line's number left out (eval-pool/results-run3.md)
     merge = f"--short-merge {OPTIONS['short_merge']}" if OPTIONS.get("short_merge") else ""
     strip = "--strip-number" if OPTIONS.get("strip_number") else ""
+    # A vector too for each later window of a line longer than the model reads (eval-pool/results-long-lines.md)
+    # They stop at the stage's --hours, and the vectors are then left without them: a row for each line
+    windows = f"--windows {OPTIONS['windows']} --deadline {DEADLINE}" if OPTIONS.get("windows") else ""
     sh(f"python embed_corpus.py --db {TMP}/library/seforim.db --backend torch --device cuda --dtype float16 {src} "
-       f"{merge} {strip} --out {OUT}/vectors")
+       f"{merge} {strip} {windows} --out {OUT}/vectors")
 elif STAGE == "pool":
     # The evaluations' searches, their candidates ranked by each model attached and the base one (eval-pool/README.md):
     # the release is the one the evaluations ran on, as the candidates are its line ids
@@ -469,7 +473,8 @@ def push(stage: str, opts: argparse.Namespace) -> None:
                "rerank": opts.rerank, "rerank_top": opts.rerank_top, "rerank_base": opts.rerank_base,
                "rerank_only": opts.rerank_only,
                "short_merge": opts.short_merge if opts.short_merge is not None else 8 if stage == "patch" else 0,
-               "strip_number": opts.strip_number, "more": [f.name for f in opts.more] if stage in ("tune", "distill") else [],
+               "strip_number": opts.strip_number, "windows": opts.windows,
+               "more": [f.name for f in opts.more] if stage in ("tune", "distill") else [],
                "questions": [f.name for f in opts.questions], "negatives": opts.negatives, "row_negatives": opts.row_negatives,
                "start": opts.start, "start_hub": opts.start_hub,
                "lr": opts.lr, "matryoshka": opts.matryoshka, "kernels": kernels, "kernel": name,
@@ -674,6 +679,9 @@ def main() -> None:
     ap.add_argument("--short-merge", type=int,
                     help="patch (8 when not given), embed: lines of this many words or fewer merged into the next "
                          "(embed_corpus.py)")
+    ap.add_argument("--windows", type=int, default=0,
+                    help="embed: a line longer than the model reads also gets a vector for each later window of it, this "
+                         "many tokens apart (embed_corpus.py --windows: 384), after the lines' own rows")
     ap.add_argument("--weight", type=float, default=3.0,
                     help="embed: the model's hybridDenseWeight (3: the fine-tuned model's best, BENCHMARK.md)")
     ap.add_argument("--release", help="embed: the SeforimLibrary release tag (default: the latest when the stage runs); "
