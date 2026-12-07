@@ -401,6 +401,17 @@
 
 - **השורה שממנה נלקחו 40 המילים** נמצאת בעשר הראשונות ב־182 מ־200 בחיפוש של האפליקציה, וב־184 בחיפוש המדויק.
 
+**משקל השילוב** ([`../eval-real/results-dense-weight.md`](../eval-real/results-dense-weight.md), חבילה 8): העמוד של
+האפליקציה נמדד במשקלים 1.5 עד 5 של הצד הסמנטי. 3 נשאר: 4 ו־5 נמוכים ממנו מעל הרעש, ו־1.5 ו־2 בתוך הרעש.
+
+**החבילה** ([`../package_pack.py`](../package_pack.py), ואחריו `--verify`):
+- **`pardes-semantic.tar.zst`,** ‏1,918,435,477 בתים (1.92GB), בחלק אחד. חבילה 6 הייתה 1.93GB.
+- **המניפסט:** חבילה 8, המודל `berel3-p384@15dba3d/pardes-clean-1`, ‏384 ממדים, פורמט 1, הבסיס `dicta-il/BEREL_3.0`,
+  הרישיון `CC-BY-NC-4.0`, ‏4,817,891 שורות, עם טבלת הדגשות.
+- **`--verify`:** 20 הקבצים זהים למקורות שלהם, והחבילה כמו שהמניפסט אומר.
+- **היא שמורה כ־dataset פרטי** של חשבון Kaggle, ‏`pardes-semantic-pack-8`. אף קובץ שלה לא מזכיר את החשבון.
+- **היא לא פורסמה.** אם להציע אותה כניסיון, ואיך, מחליט המשתמש ([`../RUN6_PLAN.md`](../RUN6_PLAN.md), סעיף 3).
+
 ## לשחזור
 
 ```bash
@@ -450,9 +461,35 @@ python highlight_table.py measure --model $O --cases $H/judge2    # אותה מ�
 python highlight_table.py fixtures --model $O --library build/library/seforim.db --out <תיקייה>
 ```
 
+```bash
+# סעיף 7: הווקטורים של החבילה, המדידה, האינדקס, הבדיקות והחבילה. build/index-builder הוא הפלט של index_builder.sh,
+# ו־build/app-check של search-order/build.sh עם IndexCheck.kt
+K=build/kaggle-output/int8p; V=$K/vectors-int8; P=build/pack8-lines; L=$P/lib; S=build/single; M=build/material
+python check_vectors.py $V $K/model-tuned build/library/seforim.db 2000
+python eval-pool/pack_ranks.py --spec $M/judged-only.json --vectors $V --model $K/model-tuned --lines-only \
+    --out $S/ranks-pack8lines.json                       # בלי --lines-only: עם החלונות
+python eval-pool/probes/collection/pack_test.py --vectors $V --model $K/model-tuned --name pack8lines \
+    --test build/train/sub/collection-test.jsonl --lines-only
+python quantize_vectors.py --vectors $V --lines-only --out $P/vectors
+java -Xmx6g --add-modules=jdk.incubator.vector -cp "$(cat build/index-builder/classpath.txt)" \
+    io.github.kdroidfilter.seforimapp.features.search.semantic.VectorIndexBuilder \
+    --vectors $P/vectors --db build/library/seforim.db --out $L/pardes.vec.lucene
+cp -r $K/model-tuned $L/pardes-model      # ב־L גם seforim.db, ‏seforim.db.lucene ו־lexical.db של הספרייה, כקישורים
+java -Xmx5g --add-modules=jdk.incubator.vector -Dstdout.encoding=UTF-8 -cp "$(cat build/app-check/classpath.txt)" \
+    IndexCheckKt $L/seforim.db build/index-check/queries.tsv $P/index-check.jsonl
+python check_index.py $P/index-check.jsonl $L/pardes-model
+python highlight_table.py export --model $L/pardes-model --dir build/highlights/berel3-p384/train
+python package_pack.py --model $L/pardes-model --index $L/pardes.vec.lucene --library v3-20261012193827 --pack 8 \
+    --lines 4817891 --out $P/pack
+python package_pack.py --verify $P/pack --model $L/pardes-model --index $L/pardes.vec.lucene
+```
+
 - **הקבצים:** הדירוגים של 1,039 החיפושים של המבחנים והשכבה של `berel2-p384` במאגר העבודה הפרטי (`save_work.py`,
   `single-berel2-p384-*`, ‏`berel2-p384-dense-*`). מהשכבה, `project_model.py --dense` בונה שוב את אותו מודל מהפלט של
   `berel2`.
+- **חבילה 8:** הדירוגים שלה ב־1,039 החיפושים ובמבחנים שנשמרו בצד במאגר העבודה (`single-ranks-pack8*`,
+  ‏`*-test-pack8*.npz`), והחבילה עצמה ב־dataset הפרטי `pardes-semantic-pack-8`. הווקטורים, עם החלונות, הם הפלט של הקרנל
+  `int8p`.
 - **המשוב** (221 החיפושים הטריים והציונים שלהם) הוא של משתמשים ולא נשמר: [`results-material.md`](results-material.md),
   "לשחזור", בונה אותו מההורדה של המשוב.
 
