@@ -21,6 +21,8 @@
   `search-order/build.sh`, `eval-100/harness/` ו־`make_parity_fixtures.py`. הסקריפטים של Python לא צריכים אותו. כשהוא
   נדרש מריצים `git submodule update --init pardes`, ולכלים שבונים מול הקוד גם
   `git -C pardes submodule update --init SeforimLibrary`. לא `--recursive`: מהתת־מודולים של פרדס צריך רק את SeforimLibrary.
+- **השוואת מודלים:** `search-order/compare.sh` מריץ חיפוש אחד בכמה חבילות בבת אחת, ומראה בדפדפן את התוצאות של כל
+  אחת זו לצד זו ([`search-order/README.md`](search-order/README.md#השוואת-מודלים)).
 - **רישיון:**
   - הקוד הוא חלק מפרדס ומופץ באותו רישיון: GNU AGPL v3 עם תנאי הייחוס הנוסף של זית (§7ב), ב־[LICENSE](LICENSE).
   - מה שיוצא מכאן (המודלים המאומנים, טבלאות הקטעים, הווקטורים, האינדקס והחבילות) מופץ מ־7.12.2026 לפי
