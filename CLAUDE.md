@@ -4,8 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-The model of Pardes's semantic search (חיפוש לפי משמעות): Dicta's open neodictabert-bilingual-embed, fine-tuned and
-distilled on the library's links, exported to the int8 ONNX model the app loads. It also holds the pipeline around it:
+The model of Pardes's semantic search (חיפוש לפי משמעות): one of Dicta's open models, fine-tuned on the library's links
+and on questions, exported to the int8 ONNX model the app loads. Since pack 8 (2026-12-08) it is BEREL_3.0, projected to
+384 dimensions; before it, neodictabert-bilingual-embed, fine-tuned and distilled. It also holds the pipeline around it:
 the benchmark and evaluations, the Kaggle and Colab runs, the vectors and index of the whole library, and the pack.
 The trained models are this repository's releases (`models.yml`, `release_model.py`). Until 2026-11-05 this was the
 `semantic-model/` folder of efrul/Pardes, whose history came with it.
@@ -17,8 +18,9 @@ The app's side stays in Pardes:
 - the skill `.claude/skills/pardes-semantic-search/`, which covers both sides. Read it first. It is in the `pardes`
   submodule, or at https://github.com/efrul/Pardes/blob/main/.claude/skills/pardes-semantic-search/SKILL.md.
 
-Read `README.md` (pipeline), `BENCHMARK.md` (numbers) and `TRAINING_PLAN.md` / `RUN3_PLAN.md` (training) before
-changing the model.
+Read `README.md` (pipeline), `BENCHMARK.md` (numbers), `TRAINING_PLAN.md` (training) and the newest `RUN<n>_PLAN.md`
+(`RUN6_PLAN.md` on 2026-12-08: the state, what waits for the user, and its notes for the next session) before changing
+the model.
 
 ## Commands
 

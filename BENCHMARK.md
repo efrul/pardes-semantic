@@ -322,6 +322,12 @@ query, in an index the size of pack 5's. It is the first pack under CC BY-NC 4.0
     for eval-100's, 0.993 for 40 words of a random line, 0.992 to 0.995 over the base books;
   - 12 ms on average for a real search over all books, 2 ms over the base books, 18 ms for 40 words;
   - every search gave its 150 lines.
+- Released on 2026-12-08: the pack as Pardes's `semantic-8-v3-20261012193827`, the same bundle (sha256 `7c95d78e…`),
+  and `berel3` in full, at 768 dimensions, as this repository's `tuned-5bdf29d`. The releases of Pardes already out read
+  the pack: the semantic package of desktop 1.0.11 (the public release) and of desktop 1.0.12-93 (the newest testers'
+  build), each compiled alone with [`search-order/harness/OpenPack.kt`](search-order/harness/OpenPack.kt) and run on
+  the pack's two folders, gives the same query vector and the same 150 lines as today's code for each of eight queries
+  ([`eval-pool/results-single.md`](eval-pool/results-single.md), section 7).
 
 ## Speed and size of the query model (4-core cloud CPU, one short query)
 

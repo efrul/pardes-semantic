@@ -2,10 +2,12 @@
 
 <div dir="rtl">
 
-המודל של החיפוש לפי משמעות ב[פרדס](https://github.com/efrul/Pardes): המודל הפתוח של דיקטה,
-[neodictabert-bilingual-embed](https://huggingface.co/dicta-il/neodictabert-bilingual-embed), מאומן ומזוקק על הקישורים
-של הספרייה ומיוצא למודל ONNX ‏int8 שהיישום טוען. כאן גם בונים את אינדקס הווקטורים שהיישום מחפש בו. עד 2026-11-05 כל זה
-היה בתיקייה `semantic-model/` של הריפו של פרדס, וההיסטוריה שלה עברה איתה.
+המודל של החיפוש לפי משמעות ב[פרדס](https://github.com/efrul/Pardes): מודל פתוח של דיקטה, מאומן על הקישורים של
+הספרייה ועל שאלות, ומיוצא למודל ONNX ‏int8 שהיישום טוען. מחבילה 8 (8.12.2026) זה
+[BEREL_3.0](https://huggingface.co/dicta-il/BEREL_3.0), מוטל ל־384 ממדים. לפניה זה היה
+[neodictabert-bilingual-embed](https://huggingface.co/dicta-il/neodictabert-bilingual-embed), מאומן ומזוקק. כאן גם
+בונים את אינדקס הווקטורים שהיישום מחפש בו. עד 2026-11-05 כל זה היה בתיקייה `semantic-model/` של הריפו של פרדס,
+וההיסטוריה שלה עברה איתה.
 
 - **המודלים עצמם** נמצאים ב[עמוד הגרסאות](https://github.com/efrul/pardes-semantic/releases), והפרטים [למטה](#the-models):
   - המורה;
@@ -33,10 +35,12 @@
 
 </div>
 
-The open semantic search of [Pardes](https://github.com/efrul/Pardes): [neodictabert-bilingual-embed](https://huggingface.co/dicta-il/neodictabert-bilingual-embed)
-by Dicta (CC BY 4.0, see [NOTICE.md](NOTICE.md)), fine-tuned and distilled on the library's own links, exported to
-the int8 ONNX model the app loads, and the vector index it searches. Nothing here comes from Zayit's semantic search
-package or its model.
+The open semantic search of [Pardes](https://github.com/efrul/Pardes): one of Dicta's open models (see
+[NOTICE.md](NOTICE.md)), fine-tuned on the library's own links and on questions, exported to the int8 ONNX model the
+app loads, and the vector index it searches. Since pack 8 (2026-12-08) the model is
+[BEREL_3.0](https://huggingface.co/dicta-il/BEREL_3.0) (Apache 2.0), projected to 384 dimensions; before it,
+[neodictabert-bilingual-embed](https://huggingface.co/dicta-il/neodictabert-bilingual-embed) (CC BY 4.0), fine-tuned
+and distilled. Nothing here comes from Zayit's semantic search package or its model.
 
 ## Pipeline
 
@@ -163,7 +167,7 @@ the output of their stage on Kaggle, with `release_model.py`:
 | Release | Stage | What it is |
 |---|---|---|
 | `teacher-<hash>` | `train` | Dicta's model fine-tuned on pairs of the library's links |
-| `tuned-<hash>` | `tune` | train's teacher trained further on the questions of [train-v2](train-v2/README.md) |
+| `tuned-<hash>` | `tune` | train's teacher trained further on the questions of [train-v2](train-v2/README.md); or another base trained by the same stage (`--start-hub`), as `tuned-5bdf29d`: BEREL_3.0, the model of pack 8 before its projection to 384 dimensions |
 | `student-<hash>` | `distill` | a teacher distilled into a smaller model (7 layers, 384 dims) |
 | `student-onnx-<hash>` | `embed` | the student as the app runs it: `pardes-model/` (int8 ONNX, `tokenizer.json`, `pardes-model.json`) |
 

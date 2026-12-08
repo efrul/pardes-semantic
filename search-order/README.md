@@ -21,6 +21,7 @@
 | [`harness/Votes.kt`](harness/Votes.kt) | סימונים על השורות הראשונות של חיפוש: וקטור השאילתה מוזז לפיהם, והחיפוש רץ שוב במנועים של האפליקציה ([`../eval-pool/results-votes.md`](../eval-pool/results-votes.md)) |
 | [`harness/QueryVectors.kt`](harness/QueryVectors.kt) | הווקטורים של שאילתות כמו שהאפליקציה מחשבת אותם, לבדיקה של סף שנמצא במודל האימון |
 | [`harness/Weights.kt`](harness/Weights.kt) | העמוד של האפליקציה בכמה משקלים של הצד הסמנטי במעבר אחד: תיקיית ספרייה לכל משקל, זהות חוץ מ־`hybridDenseWeight` ([`../eval-real/results-dense-weight.md`](../eval-real/results-dense-weight.md)) |
+| [`harness/OpenPack.kt`](harness/OpenPack.kt) | פותח את שתי התיקיות של חבילה כמו שהאפליקציה פותחת אותן, ומחפש בהן שאילתות בצד הסמנטי: הווקטור של כל שאילתה ו־150 השורות. נבנה גם לבדו מול הקוד של גרסה של פרדס שכבר יצאה, כדי לדעת מה היא עושה עם חבילה לפני שהחבילה מתפרסמת ([`../eval-pool/results-single.md`](../eval-pool/results-single.md), סעיף 7 ו"לשחזור") |
 | [`build.sh`](build.sh) | בונה את כל אלה (וגם את [`Eval.kt`](../eval-100/harness/Eval.kt)) בלי Gradle |
 | [`history.py`](history.py) | מוציא את החיפושים מ־`user_settings.db` של זית ושל פרדס ל־`history.tsv` |
 | [`analyze.py`](analyze.py) | ממה בנויה הרשימה בכל היקף, ודוח של כל חיפוש (`--report`) |
