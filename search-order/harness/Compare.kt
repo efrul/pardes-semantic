@@ -10,6 +10,7 @@ import io.github.kdroidfilter.seforimapp.features.search.semantic.OnnxEmbeddingP
 import io.github.kdroidfilter.seforimapp.features.search.semantic.OpenModelSpec
 import io.github.kdroidfilter.seforimapp.features.search.semantic.VectorIndexBuilder
 import io.github.kdroidfilter.seforimapp.framework.search.LongQuerySearchEngine
+import io.github.kdroidfilter.seforimapp.framework.search.PardesLexicon
 import io.github.kdroidfilter.seforimlibrary.search.LineHit
 import io.github.kdroidfilter.seforimlibrary.search.LuceneSearchEngine
 import kotlinx.coroutines.Deferred
@@ -33,8 +34,9 @@ import java.util.concurrent.Executors
 // the meaning side alone (IndependentSemanticSearch) of each pack named, or both, with the words' search alone beside
 // them if asked, each line's place in the other columns marked (README.md, השוואת מודלים). A small web server on this
 // computer, at http://127.0.0.1:8765/; its page is compare.html, which build.sh puts beside the classes. The packs share
-// the library, its text index and its dictionary; each opens its model and vectors as the app opens them, from the
-// folders their two zips unpack to, with no link or copy of the library (Weights.kt makes a folder for each instead).
+// the library, its text index and its dictionary (Pardes's pardes-lexical.db, as the app); each opens its model and
+// vectors as the app opens them, from the folders their two zips unpack to, with no link or copy of the library
+// (Weights.kt makes a folder for each instead).
 // With --batch, the same page written to one file for the queries of a list, to keep or to send: it holds the lines'
 // text, so it stays out of the repository.
 //
@@ -54,6 +56,7 @@ private const val DEFAULT_PORT = 8765
 private const val DEFAULT_LINES = 25
 private const val MAX_TEXT = 700
 private const val NANOS_PER_MILLI = 1_000_000
+private const val DICTIONARY_BUILD_MILLIS = 30 * 60_000L
 
 private fun millisSince(start: Long) = (System.nanoTime() - start) / NANOS_PER_MILLI
 
@@ -63,7 +66,10 @@ private class Library(
 ) : AutoCloseable {
     val index: Path = folder.resolve("seforim.db.lucene")
     val release: String = folder.resolve("release_info.txt").takeIf { Files.isRegularFile(it) }?.let { Files.readString(it).trim() }.orEmpty()
-    val lexical = LongQuerySearchEngine(LuceneSearchEngine(index, null, dictionaryPath = folder.resolve("lexical.db")))
+    // As the app (AppCoreBindings): Pardes's fixed copy of lexical.db, built beside it the first time (minutes), not lexical.db
+    val dictionary: Path =
+        PardesLexicon.dictionaryFor(folder.resolve("lexical.db"), index).also { PardesLexicon.awaitBuild(DICTIONARY_BUILD_MILLIS) }
+    val lexical = LongQuerySearchEngine(LuceneSearchEngine(index, null, dictionaryPath = dictionary))
     private val con = DriverManager.getConnection("jdbc:sqlite:${folder.resolve("seforim.db")}", Properties().apply { put("open_mode", "1") })
     private val lineSt =
         con.prepareStatement(
@@ -432,6 +438,7 @@ fun main(args: Array<String>) {
     }
     require(folders.size >= 2) { "args: the library's folder, then name=pack folder for each model" }
     val library = Library(Path.of(folders.first()))
+    println("library ${library.release}, dictionary ${library.dictionary.fileName}")
     val models =
         folders.drop(1).map { arg ->
             require('=' in arg) { "a model is name=folder: $arg" }
