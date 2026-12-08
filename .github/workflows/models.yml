@@ -11,7 +11,8 @@ name: Model release
 # A stage's newest run replaces its output on Kaggle: release a model before its stage runs again (or name the
 # version that made it). A stage run under another name (kaggle_run.py --as, e.g. berel1: tune started from BEREL) is
 # released from that kernel, given as kernel. The licence is the project's (release_model.py, OURS: CC BY-NC 4.0), and
-# the credit the model's base's (BASES).
+# the credit the model's base's (BASES). A model released before that licence is issued again under it by
+# model-licence.yml.
 #
 # Secret: KAGGLE_API_TOKEN, an API token of the Kaggle account the kernels belong to (kaggle.com › Settings › API).
 # That account is never named here, in the log (masked) or in the files released (release_model.py rewrites a path

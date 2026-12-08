@@ -22,7 +22,7 @@ import json
 import shutil
 from pathlib import Path
 
-from pardes_semantic.bases import BASES, DICTA, LICENSES, OURS, RELEASED, credit
+from pardes_semantic.bases import BASES, DICTA, LICENSES, OURS, RELEASED, credit, relicense
 
 HERE = Path(__file__).resolve().parent
 
@@ -56,10 +56,7 @@ def main() -> None:
         shutil.copytree(folder, args.out / name)
         # A part exported before 2026-12-07 names its base's licence, or "the base model's own": released from here,
         # it is under the project's, after its base's credit as here
-        attribution = spec["attribution"].split("; ", 1)
-        spec["license"] = OURS["spdx"]
-        spec["attribution"] = "; ".join([credit(base)] + [made.removesuffix(RELEASED) + RELEASED
-                                                          for made in attribution[1:]])
+        relicense(spec, base)
         (args.out / name / "pardes-model.json").write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", "utf-8")
         (args.out / name / "NOTICE.md").unlink(missing_ok=True)       # one NOTICE.md, this repository's, beside both
     shutil.copy2(args.vectors / "projection.f32", args.out / "projection.f32")

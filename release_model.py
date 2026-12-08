@@ -6,6 +6,7 @@ of the sha256 of its weights, then the cleaner.
     python release_model.py --source-of student          # "distill student": the stage and its output folder
     python release_model.py --model student --folder dl/student --out release --meta meta [--version 12] [--note …]
     python release_model.py --model tuned --folder dl/tuned --kernel berel1 …   # a stage run as kaggle_run.py --as
+    python release_model.py --model tuned --folder old/tuned --reissue old/notes.md --tag tuned-f65e398 …
 
 release/: <tag>.zip, or <tag>.zip.001, .002… under GitHub's 2 GiB per file, and SHA256SUMS: the release's files.
 meta/: tag.txt, title.txt and notes.md. The Kaggle account is never named in what is released: with its name in
@@ -23,6 +24,14 @@ neodictabert-bilingual-embed, or a model of another family the stage started fro
 BEREL_3.0), with the text of the base's licence where it asks for a copy. Refused: a base without a checked licence, a
 release whose NOTICE.md does not credit its base or does not name the licence, and an ONNX model whose manifest names
 another licence (one exported before that date: export it again).
+
+--reissue: a model released before that date, under its base's licence, issued again under the project's (the user's
+decision of 2026-12-08, bases.py's EARLIER; model-licence.yml). The folder is the one the release's zip held, and the
+file given is the release's notes. The weights stay as they are, and so does the tag, which names their hash: a folder
+of other weights is refused. The notice it was released with gives way to this repository's, its model card is written
+again, an ONNX model's manifest names the licence (relicense), and the licence's text is zipped beside them. Of the
+notes, what the model is and where it came from stay as they were written; the files and the licence are written
+again, and say under which licence the model was released before, and that a copy received under it keeps it.
 """
 
 import argparse
@@ -37,7 +46,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from pardes_semantic.bases import BASES, DICTA, LICENSES, OURS  # noqa: E402  the licences and credits
+from pardes_semantic.bases import BASES, DICTA, EARLIER, LICENSES, OURS, relicense  # noqa: E402  licences and credits
 from pardes_semantic.clean import CLEANER_ID  # noqa: E402
 
 # The model: its Kaggle stage, the folder of the stage's output, the folder in the zip, and its name on the release
@@ -95,13 +104,21 @@ LICENCE = """\
 [{licence}]({url}). מי שמעביר אותו הלאה מעביר גם את `{inner}/NOTICE.md` ואת `{inner}/{own}`, הטקסט של הרישיון{copy}. \
 דיקטה אינה ממליצה על פרדס. המודל אומן על הטקסטים של הספרייה (SeforimLibrary, מספריא \
 ומאוצריא), והרישיונות של הטקסטים הם של המקורות שלהם. טקסט הבבלי שבספרייה, למשל, הוא ב־CC BY-NC.
-
+{earlier}
 פרדס מבוסס על [זית](https://github.com/kdroidFilter/Zayit) מאת אליהו גמבש ואינו מטעמו: הוא לא יצר אותו, אינו אחראי לו \
 ואינו נותן לו תמיכה. המודל הוא של פרדס, ואינו בא מהחיפוש הסמנטי של זית.
 
 The model is released by the Pardes project under {ours}, for no commercial use. It is derived from {name} by \
-Dicta: The Israel Center for Text Analysis, which is under {licence}; {travels}.
+Dicta: The Israel Center for Text Analysis, which is under {licence}; {travels}.{earlier_en}
 """
+
+# What the licence's paragraph adds for a model released before the project's licence and issued again under it
+EARLIER_HE = """
+בהחלטת פרדס מ־{decided}, גם המודל הזה מופץ מכאן לפי {ours}. לפני כן הוא הופץ כאן לפי [{licence}]({url}), ומי שקיבל \
+אותו לפי {licence} מחזיק בו לפי אותו רישיון. הקובץ שכאן הוחלף ב־{today}: המשקלים כמו שהיו, וחדשים בו {changed}.
+"""
+EARLIER_EN = (" Before the project's decision of {decided} it was released here under {licence}: a copy received under "
+              "{licence} keeps it.")
 
 
 CARD = """\
@@ -304,7 +321,9 @@ def human(size: int) -> str:
 
 
 def notes(model: str, info: dict, files: list[Path], digest: str, size: int, *, version: str, note: str,
-          repo_url: str, commit: str, today: str, kernel: str = "") -> str:
+          repo_url: str, commit: str, today: str, kernel: str = "", head: str = "") -> str:
+    """The release's notes. With [head], the notes of a release issued again (earlier_head): the head stays as it was
+    written, and the files and the licence after it are this run's."""
     stage, _, inner, _ = KINDS[model]
     base = BASES[info["base"]]
     onnx = model == "student-onnx"
@@ -338,6 +357,14 @@ def notes(model: str, info: dict, files: list[Path], digest: str, size: int, *, 
         (USE_ONNX if onnx else USE_TORCH).format(inner=inner),
         "**קבצים**",
     ]
+    earlier = {"earlier": "", "earlier_en": ""}
+    if head:
+        lines = [head, "", "**קבצים**"]
+        changed = ("שדות הרישיון ב־`pardes-model.json`, `NOTICE.md` וטקסט הרישיון" if onnx else
+                   "`NOTICE.md`, כרטיס המודל וטקסט הרישיון")
+        said = {"decided": EARLIER, "today": today, "ours": OURS["licence"], "licence": base["licence"],
+                "url": base["url"], "changed": changed}
+        earlier = {"earlier": EARLIER_HE.format(**said), "earlier_en": EARLIER_EN.format(**said)}
     tag = files[0].name.split(".zip")[0]
     if len(files) == 1:
         lines.append(f"- `{files[0].name}`: התיקייה `{inner}/`, {human(size)}.")
@@ -353,8 +380,39 @@ def notes(model: str, info: dict, files: list[Path], digest: str, size: int, *, 
         ours=OURS["licence"], ours_url=OURS["url"], own=own,
         copy=f", ואת `{inner}/{copy}`, הטקסט של הרישיון של {base['name']}" if copy else "",
         travels=(f"NOTICE.md, {own} and {copy}, the two licences' texts, travel with it" if copy else
-                 f"NOTICE.md and {own}, the licence's text, travel with it"))]
+                 f"NOTICE.md and {own}, the licence's text, travel with it"), **earlier)]
     return "\n".join(lines)
+
+
+def earlier_head(written: Path) -> str:
+    """Of the notes of a release issued again, what stays as it was written: all that comes before its files."""
+    head, found, _ = written.read_text("utf-8").replace("\r\n", "\n").partition("\n**קבצים**\n")
+    if not found or not head.strip():
+        raise Refused(f"{written.name} is not the notes of a model's release: no files in it")
+    return head.rstrip("\n")
+
+
+def as_ours(model: str, folder: Path) -> None:
+    """The folder of a model released before the project's licence, made the folder of a model released under it: its
+    notice gives way to this repository's, and an ONNX model's manifest names the licence. Refused: a folder that is
+    under the licence already, and a base converted as it is, which is not the project's model."""
+    notice = folder / "NOTICE.md"
+    if notice.is_file():
+        if OURS["licence"] in notice.read_text("utf-8"):
+            raise Refused(f"{folder.name} is under {OURS['licence']} already: nothing to issue again")
+        notice.write_bytes((HERE / "NOTICE.md").read_bytes())
+    if model != "student-onnx":
+        return
+    manifest_path = folder / "pardes-model.json"
+    if not manifest_path.is_file():
+        raise Refused(f"{folder} has no pardes-model.json")
+    manifest = json.loads(manifest_path.read_text("utf-8"))
+    base = manifest.get("baseModel") or DICTA
+    if manifest.get("derived") is False or base not in BASES:
+        raise Refused("its pardes-model.json is of a base converted as it is, or of a base without a checked licence "
+                      "here: not the project's to release under its own licence")
+    relicense(manifest, base)
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", "utf-8")
 
 
 def release(args: argparse.Namespace) -> None:
@@ -364,6 +422,10 @@ def release(args: argparse.Namespace) -> None:
     stage, _, inner, name = KINDS[args.model]
     if not args.folder.is_dir():
         raise Refused(f"{args.folder} is not there: the output of {stage} has no such folder")
+    head = ""
+    if args.reissue:
+        head = earlier_head(args.reissue)
+        as_ours(args.model, args.folder)
     strip_card(args.model, args.folder)
     rewritten = scrub(args.folder, owner)
     if rewritten:
@@ -375,6 +437,9 @@ def release(args: argparse.Namespace) -> None:
     tag = args.tag or f"{args.model}-{short.split('@')[1]}"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
         raise Refused(f"{tag} is not a tag")
+    # A release issued again is of the same weights: its tag names their hash
+    if args.reissue and tag != f"{args.model}-{short.split('@')[1]}":
+        raise Refused(f"{tag} is not the release of this model, whose id is {info['id']}")
     if args.kernel and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.kernel):
         raise Refused(f"{args.kernel} is not a kernel's name")
     extra = {"NOTICE.md": HERE / "NOTICE.md", f"LICENSE-{OURS['copy']}": LICENSES / OURS["copy"]}
@@ -395,7 +460,7 @@ def release(args: argparse.Namespace) -> None:
     (args.meta / "title.txt").write_text(f"{name} · {short}", "utf-8")
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     text = notes(args.model, info, files, digest, size, version=args.version, note=args.note,
-                 repo_url=args.repo_url, commit=args.commit, today=today, kernel=args.kernel)
+                 repo_url=args.repo_url, commit=args.commit, today=today, kernel=args.kernel, head=head)
     (args.meta / "notes.md").write_text(text, "utf-8")
     print(f"{tag}: {info['id']}, {human(size)} in {len(files)} file(s)")
 
@@ -411,6 +476,8 @@ def main() -> None:
     ap.add_argument("--kernel", default="", help="the name the stage ran under (kaggle_run.py --as), for the notes")
     ap.add_argument("--note", default="", help="a line at the top of the notes")
     ap.add_argument("--tag", default="", help="the tag (default: <model>-<hash of its weights>)")
+    ap.add_argument("--reissue", type=Path, help="the notes of an earlier release, whose zip held --folder: the model "
+                                                 "issued again under the project's licence, its weights as they are")
     ap.add_argument("--repo-url", default="https://github.com/efrul/pardes-semantic")
     ap.add_argument("--commit", default="main", help="the commit the notes link the code at")
     ap.add_argument("--part-bytes", type=int, default=PART_BYTES)

@@ -5,9 +5,9 @@ size but a strictly smaller last one, and `<name>.tar.zst.manifest.json` (format
 each file's). The manifest also says what the pack holds: its number, the model's id, dimension and format
 (modelFormat, pardes-model.json's: efrul/Pardes's semantic-release.yml tags a pack past format 1 so that the apps from
 before that format do not take it), the models it started from (bases, by their names on the Hub: the release's notes
-credit each), the licence it is released under (license; a pack from before 2026-12-07 names none, and is under its
-bases'), whether the model brings a passage table (passageTable), the library release the index was built on, and its
-lines.
+credit each), the licence it is released under (license; a pack from before 2026-12-07 names none: it was released
+under its bases', and is offered under the project's too since 2026-12-08, in its release's notes), whether the model
+brings a passage table (passageTable), the library release the index was built on, and its lines.
 
     python package_pack.py --model build/model-student --index pardes.vec.lucene --library v3-20261012193827 \
         --pack 2 --out build/pack

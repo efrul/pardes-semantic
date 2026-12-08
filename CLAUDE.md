@@ -62,8 +62,11 @@ Not `--recursive`: of Pardes's submodules only SeforimLibrary is needed.
 - **The models' licences:**
   - What the project releases (the trained models, their passage tables, the vectors, the index, the packs) is under
     CC BY-NC 4.0, for no commercial use: the user's decision of 2026-12-07 (`OURS` in `pardes_semantic/bases.py`,
-    `licenses/CC-BY-NC-4.0.txt`). What was released before it (the models up to `tuned-f65e398`, packs 2 to 7) stays
-    under the licence it was released with: never rewrite an earlier release's licence. The code stays AGPL v3.
+    `licenses/CC-BY-NC-4.0.txt`). By the user's decision of 2026-12-08, what was released before it (the models up
+    to `tuned-f65e398`, packs 2 to 7) is offered under it too: `model-licence.yml` issues an earlier model again
+    (`release_model.py --reissue`), and Pardes's `semantic-notes.yml` writes an earlier pack's notes again. A copy
+    received under the earlier licence (CC BY 4.0, Apache 2.0) keeps it: wherever the earlier licence is named, say
+    so, and never that it was taken back. The code stays AGPL v3.
   - The bases keep their own licences (Dicta's CC BY 4.0, BEREL's Apache 2.0), which ask for their credit:
     `NOTICE.md` travels with every model. Pardes keeps a copy as `semantic-model/NOTICE.md`, which Pardes for
     Android shows in its licences: a change here is made there too.

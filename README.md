@@ -22,8 +22,9 @@
 - **רישיון:**
   - הקוד הוא חלק מפרדס ומופץ באותו רישיון: GNU AGPL v3 עם תנאי הייחוס הנוסף של זית (§7ב), ב־[LICENSE](LICENSE).
   - מה שיוצא מכאן (המודלים המאומנים, טבלאות הקטעים, הווקטורים, האינדקס והחבילות) מופץ מ־7.12.2026 לפי
-    [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): לכל שימוש שאינו מסחרי, עם קרדיט. מה שהופץ לפני כן
-    נשאר ברישיון שבו הופץ. הפרטים ב־[NOTICE.md](NOTICE.md).
+    [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): לכל שימוש שאינו מסחרי, עם קרדיט. בהחלטה
+    מ־8.12.2026 גם מה שהופץ לפני כן מוצע מכאן לפי אותו רישיון; מי שקיבל עותק לפי הרישיון הקודם מחזיק בו לפיו.
+    הפרטים ב־[NOTICE.md](NOTICE.md).
   - המודלים נגזרים מהמודלים של דיקטה, neodictabert-bilingual-embed‏ (CC BY 4.0) ו־BEREL_3.0‏ (Apache 2.0), והקרדיט להם
     ב־[NOTICE.md](NOTICE.md). דיקטה אינם קשורים לפרדס.
 
@@ -69,6 +70,8 @@ Until 2026-11-05 this was the `semantic-model/` folder of Pardes's repository, w
 The workflows:
 - `.github/workflows/model.yml` runs the export and the benchmark of the Dicta model on a CPU runner.
 - `models.yml` publishes a trained model from its Kaggle stage as a release ([below](#the-models)).
+- `model-licence.yml` issues a model released before 2026-12-07 again under CC BY-NC 4.0: the same weights, with a new
+  notice, model card and licence text, and its notes written again (`release_model.py --reissue`).
 - `tests.yml` runs the tests on every push.
 
 ## In the app
@@ -197,8 +200,9 @@ Powered by the technologies that drive Zayit — https://zayitapp.com/
 What is made here and released from 2026-12-07 on (the fine-tuned and distilled models, their passage tables, the
 vectors, the index and the packs) is under CC BY-NC 4.0, for no commercial use: `OURS` in
 [pardes_semantic/bases.py](pardes_semantic/bases.py), and the text in
-[licenses/CC-BY-NC-4.0.txt](licenses/CC-BY-NC-4.0.txt). What was released before that date stays under the licence it
-was released with. The models are derived from Dicta's, neodictabert-bilingual-embed (CC BY 4.0) and BEREL_3.0
+[licenses/CC-BY-NC-4.0.txt](licenses/CC-BY-NC-4.0.txt). What was released before that date, under CC BY 4.0 or
+Apache 2.0, is offered under CC BY-NC 4.0 too since the decision of 2026-12-08; a copy received under the earlier
+licence keeps it. The models are derived from Dicta's, neodictabert-bilingual-embed (CC BY 4.0) and BEREL_3.0
 (Apache 2.0): ship [NOTICE.md](NOTICE.md) and the licences' texts with them, and keep the attribution in the app. The
 models learned from the library's own texts
 (SeforimLibrary's, from Sefaria and Otzaria), whose licences are their sources'; the Bavli's text in the library, for

@@ -1,5 +1,6 @@
 """release_model.py on small made-up model folders: the id the app checks, the shape, the account kept out, the zip
-and its parts, the notes, the licence the model is released under and the licence of its base.
+and its parts, the notes, the licence the model is released under and the licence of its base, and an earlier release
+issued again under the project's licence.
 
     python test_release_model.py      (or pytest)
 """
@@ -146,7 +147,7 @@ def test_the_librarys_model_card_is_not_released():
         try:
             args = argparse.Namespace(model="tuned", folder=d, out=Path(t) / "release", meta=Path(t) / "meta",
                                       version="", kernel="", note="", tag="", repo_url="https://github.com/x/y",
-                                      commit="abc123", part_bytes=r.PART_BYTES)
+                                      commit="abc123", part_bytes=r.PART_BYTES, reissue=None)
             r.release(args)
         finally:
             del os.environ["KAGGLE_OWNER"]
@@ -185,7 +186,7 @@ def test_release_and_its_notes():
             for note in (f"of {OWNER}'s run", ""):
                 args = argparse.Namespace(model="student", folder=d, out=Path(t) / "release", meta=Path(t) / "meta",
                                           version="", kernel="", note=note, tag="", repo_url="https://github.com/x/y",
-                                          commit="abc123", part_bytes=r.PART_BYTES)
+                                          commit="abc123", part_bytes=r.PART_BYTES, reissue=None)
                 if note:
                     try:
                         r.release(args)
@@ -238,7 +239,7 @@ def test_a_model_of_another_family_released_with_its_bases_credit_and_licence_te
         assert r.describe("tuned", d)["base"] == "dicta-il/BEREL_3.0"
         args = argparse.Namespace(model="tuned", folder=d, out=Path(t) / "release", meta=Path(t) / "meta", version="",
                                   kernel="berel1", note="", tag="", repo_url="https://github.com/x/y",
-                                  commit="abc123", part_bytes=r.PART_BYTES)
+                                  commit="abc123", part_bytes=r.PART_BYTES, reissue=None)
         r.release(args)
         short = model_id(d).split("/")[0]
         assert (Path(t) / "meta" / "title.txt").read_text("utf-8") == f"המורה אחרי השאלות, מ־BEREL_3.0 · {short}"
@@ -264,12 +265,109 @@ def test_a_notice_from_before_the_licence_changed_is_refused():
         (d / "NOTICE.md").write_text("BEREL 3.0, https://huggingface.co/dicta-il/BEREL_3.0, Apache 2.0", "utf-8")
         args = argparse.Namespace(model="tuned", folder=d, out=Path(t) / "release", meta=Path(t) / "meta", version="",
                                   kernel="", note="", tag="", repo_url="https://github.com/x/y", commit="abc123",
-                                  part_bytes=r.PART_BYTES)
+                                  part_bytes=r.PART_BYTES, reissue=None)
         try:
             r.release(args)
             raise AssertionError("a model was released with a notice that does not name its licence")
         except r.Refused as e:
             assert "does not name CC BY-NC 4.0" in str(e)
+
+
+def reissue(t: Path, model: str, folder: Path, written: str, tag: str = "") -> None:
+    """release_model.py --reissue on [folder], the one an earlier release's zip held, with the notes [written]."""
+    (t / "notes.md").write_text(written, "utf-8")
+    r.release(argparse.Namespace(model=model, folder=folder, out=t / "again", meta=t / "meta", version="", kernel="",
+                                 note="", tag=tag, repo_url="https://github.com/x/y", commit="abc123",
+                                 part_bytes=r.PART_BYTES, reissue=t / "notes.md"))
+
+
+EARLIER_NOTES = ("מורה 5, מהריצה `berel1`.\r\n\r\n- **מקור:** הפלט האחרון שלו ב־2026-11-29.\r\n\r\n**קבצים**\r\n"
+                 "- `tuned-0000000.zip`: 682 MB.\r\n\r\n**רישיון**\r\nהמודל מופץ לפי Apache 2.0.\r\n")
+
+
+def test_an_earlier_release_issued_again_under_the_projects_licence():
+    with tempfile.TemporaryDirectory() as t:
+        d = berel_model(Path(t))
+        (d / "NOTICE.md").write_text("BEREL 3.0, https://huggingface.co/dicta-il/BEREL_3.0, Apache 2.0", "utf-8")
+        (d / "LICENSE-Apache-2.0.txt").write_bytes((r.LICENSES / "Apache-2.0.txt").read_bytes())
+        weights = r.sha256(d / "model.safetensors")
+        short = model_id(d).split("/")[0]
+        tag = f"tuned-{short.split('@')[1]}"
+        # The tag names the weights' hash: another release's zip is not issued under this one's tag
+        try:
+            reissue(Path(t), "tuned", d, EARLIER_NOTES, tag="tuned-0000000")
+            raise AssertionError("a folder of other weights was issued under a release's tag")
+        except r.Refused as e:
+            assert "is not the release of this model" in str(e)
+        (d / "NOTICE.md").write_text("BEREL 3.0, https://huggingface.co/dicta-il/BEREL_3.0, Apache 2.0", "utf-8")
+        reissue(Path(t), "tuned", d, EARLIER_NOTES, tag=tag)
+        assert (Path(t) / "meta" / "tag.txt").read_text("utf-8") == tag
+        notes = (Path(t) / "meta" / "notes.md").read_text("utf-8")
+        # What the model is and where it came from, as they were written; the files and the licence, this run's
+        assert notes.startswith("מורה 5, מהריצה `berel1`.\n\n- **מקור:** הפלט האחרון שלו ב־2026-11-29.\n\n**קבצים**\n")
+        assert "\r" not in notes and "682 MB" not in notes and "המודל מופץ לפי Apache 2.0." not in notes
+        assert "המודל מופץ לפי [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)" in notes
+        assert "בהחלטת פרדס מ־2026-12-08, גם המודל הזה מופץ מכאן לפי CC BY-NC 4.0. לפני כן הוא הופץ כאן לפי " \
+               "[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0), ומי שקיבל אותו לפי Apache 2.0 " \
+               "מחזיק בו" in notes
+        assert "וחדשים בו `NOTICE.md`, כרטיס המודל וטקסט הרישיון.\n\nפרדס מבוסס על" in notes
+        assert notes.endswith("travel with it. Before the project's decision of 2026-12-08 it was released here under "
+                              "Apache 2.0: a copy received under Apache 2.0 keeps it.\n")
+        with zipfile.ZipFile(Path(t) / "again" / f"{tag}.zip") as z:
+            assert "CC BY-NC 4.0" in z.read("tuned/NOTICE.md").decode("utf-8")
+            assert "license: cc-by-nc-4.0" in z.read("tuned/README.md").decode("utf-8")
+            assert z.read("tuned/LICENSE-CC-BY-NC-4.0.txt").startswith(b"Attribution-NonCommercial 4.0 International")
+            assert "Apache License" in z.read("tuned/LICENSE-Apache-2.0.txt").decode("utf-8")
+            assert hashlib.sha256(z.read("tuned/model.safetensors")).hexdigest() == weights
+        # Issued again already: its notice names the project's licence
+        try:
+            reissue(Path(t), "tuned", d, EARLIER_NOTES, tag=tag)
+            raise AssertionError("a model already under the project's licence was issued again")
+        except r.Refused as e:
+            assert "is under CC BY-NC 4.0 already" in str(e)
+
+
+def test_an_earlier_onnx_model_issued_again_names_the_licence_in_its_manifest():
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t) / "pardes-model"
+        d.mkdir()
+        (d / "model.int8.onnx").write_bytes(b"onnx")
+        (d / "tokenizer.json").write_text("{}", "utf-8")
+        (d / "NOTICE.md").write_text("neodictabert-bilingual-embed, CC BY 4.0", "utf-8")
+        made = "fine-tuned on the library's links, converted to ONNX and quantized to int8 by Pardes"
+        manifest = {"id": "student@695cbe2/pardes-clean-1", "dimension": 384, "onnx": "model.int8.onnx",
+                    "onnxSha256": r.sha256(d / "model.int8.onnx"), "tokenizer": "tokenizer.json",
+                    "tokenizerSha256": r.sha256(d / "tokenizer.json"), "license": "CC-BY-4.0", "derived": True,
+                    "baseModel": "dicta-il/neodictabert-bilingual-embed",
+                    "attribution": f"neodictabert-bilingual-embed by Dicta: The Israel Center for Text Analysis, "
+                                   f"CC BY 4.0; {made}"}
+        (d / "pardes-model.json").write_text(json.dumps(manifest), "utf-8")
+        written = "התלמיד כמו שפרדס מריץ אותו.\n\n**קבצים**\n- `student-onnx-695cbe2.zip`\n\n**רישיון**\nCC BY 4.0\n"
+        # Notes that are not a model's release's, and a base converted as it is, which is not the project's
+        try:
+            reissue(Path(t), "student-onnx", d, "קובצי החיפוש לפי משמעות, גרסה 5")
+            raise AssertionError("notes without files were taken for a model's release's")
+        except r.Refused as e:
+            assert "no files in it" in str(e)
+        (d / "pardes-model.json").write_text(json.dumps(manifest | {"derived": False}), "utf-8")
+        try:
+            reissue(Path(t), "student-onnx", d, written)
+            raise AssertionError("a base converted as it is was issued under the project's licence")
+        except r.Refused as e:
+            assert "not the project's to release" in str(e)
+        (d / "NOTICE.md").write_text("neodictabert-bilingual-embed, CC BY 4.0", "utf-8")
+        (d / "pardes-model.json").write_text(json.dumps(manifest), "utf-8")
+        reissue(Path(t), "student-onnx", d, written)
+        assert (Path(t) / "meta" / "tag.txt").read_text("utf-8") == "student-onnx-695cbe2"
+        notes = (Path(t) / "meta" / "notes.md").read_text("utf-8")
+        assert "לפני כן הוא הופץ כאן לפי [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)" in notes
+        assert "וחדשים בו שדות הרישיון ב־`pardes-model.json`, `NOTICE.md` וטקסט הרישיון." in notes
+        with zipfile.ZipFile(Path(t) / "again" / "student-onnx-695cbe2.zip") as z:
+            again = json.loads(z.read("pardes-model/pardes-model.json"))
+            assert "CC BY-NC 4.0" in z.read("pardes-model/NOTICE.md").decode("utf-8")
+            assert z.read("pardes-model/model.int8.onnx") == b"onnx"
+        assert again["license"] == "CC-BY-NC-4.0" and again["id"] == manifest["id"]
+        assert again["attribution"] == manifest["attribution"] + ", and released under CC BY-NC 4.0"
 
 
 def test_a_base_without_a_checked_licence_refused():
