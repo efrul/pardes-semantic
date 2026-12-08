@@ -83,7 +83,12 @@ Not `--recursive`: of Pardes's submodules only SeforimLibrary is needed.
   judged then were an older fusion's (`eval-pool/results-why.md`, the correction). `PARDES=<path>` builds from another
   checkout.
 - **Git:**
-  - Commit as `efrul <342689225+efrul@users.noreply.github.com>`, author and committer, with `-s`. Never commit as
-    Claude or as a local identity.
+  - Only a session of the repository's owner commits as `efrul <342689225+efrul@users.noreply.github.com>`, author and
+    committer, with `-s`; never as Claude or as a local identity. It is the owner's when `gh api user --jq .login`
+    answers `efrul`; where that cannot be told, it is not.
+  - Any other session, in a fork too, commits and signs off under its user's own name and address, the account that
+    opens the pull request, and puts efrul's name or address in no author, committer, `Signed-off-by` or
+    `Co-authored-by`: a sign-off is its signer's own declaration. A pull request whose commits name efrul without being
+    efrul's is not merged: five came so to efrul/Pardes on 2026-12-08, as the earlier wording told every session.
   - The default branch is `main`.
   - Open a pull request only when asked.
