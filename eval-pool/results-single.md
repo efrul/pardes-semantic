@@ -459,8 +459,11 @@
 - **מה חסר בגרסאות שיצאו** ([`../RUN6_PLAN.md`](../RUN6_PLAN.md), סעיף 3): התיקון לחיפוש בלי אותיות עבריות, והקרדיט
   ל־BEREL_3.0 עם הרישיון של הקבצים בעמוד התנאים. שניהם ב־`main` של פרדס. הגרסאות הציבוריות גם לא מכירות את טבלת
   ההדגשות, והמודל קורא בהן כל קטע.
-- **גרסת הניסיון האחרונה נבנתה מענף שאינו ב־`main`** (היום `claude/epic-brown-85etul`). כדי להתקמפל כאן הקוד שלה
-  צריך שני דברים ש־`main` לא צריך: `LexiconConnection.kt`, ושלושה jars של SQLDelight ("לשחזור").
+- **גרסת הניסיון האחרונה נבנתה מענף שלא היה אז ב־`main`** (`claude/epic-brown-85etul`). כדי להתקמפל כאן הקוד שלה
+  צריך שני דברים ש־`main` של אז לא היה צריך: `LexiconConnection.kt`, ושלושה jars של SQLDelight ("לשחזור").
+- **הענף הזה מוזג ל־`main` ב־8.12** (efrul/Pardes#67), ומאז גם `main` צריך אותם:
+  [`../search-order/build.sh`](../search-order/build.sh) מביא אותם כשה־checkout מכיל את הקובץ. הקוד הממוזג, מקומפל
+  כאן לבדו, נותן על חבילה 8 בשמונה השאילתות את אותו וקטור ואת אותן 150 שורות כמו `869ef1b`.
 
 ## לשחזור
 
@@ -548,6 +551,7 @@ cp $PARDES/SeforimLibrary/search/src/jvmMain/kotlin/io/github/kdroidfilter/sefor
 # לגרסת הניסיון: git -C $PARDES fetch --no-tags --depth 1 origin refs/tags/desktop-1.0.12-93, ‏REF=780018f1, ואז גם
 #   cp $O/tree/$A/framework/search/LexiconConnection.kt $O/src/
 #   ושלושת ה־jars של app.cash.sqldelight 2.3.2 (runtime-jvm, sqlite-driver, jdbc-driver) אל $O/jars
+#   כש־build/harness-now נבנה מה־main של פרדס שמאז 8.12, שלושת ה־jars כבר ב־build/harness-now/jars
 jars() { find "$@" -name '*.jar' | sort | paste -sd: -; }
 CP="$(jars build/harness-now/jars $O/jars)"
 java -cp "$(jars build/harness-now/kotlinc)" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \

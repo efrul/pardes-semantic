@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds harness/*.kt (and eval-100/harness/Eval.kt) with a standalone Kotlin compiler, outside Gradle: SeforimLibrary's
-# search sources, the app's semantic package, LongQuerySearchEngine, PardesLexicon and CoroutineUtils, eval-100's LoggerStub and
-# CategoryStub (the one type of SeforimLibrary's core that the semantic package names), and a
-# copy of LuceneSearchEngine.kt changed by harness/bm25-knob.patch (for Bm25.kt; the other programs never set the knob,
-# so they search as the app does).
+# search sources, the app's semantic package, LongQuerySearchEngine, PardesLexicon (with its LexiconConnection, where
+# the checkout has one) and CoroutineUtils, eval-100's LoggerStub and CategoryStub (the one type of SeforimLibrary's
+# core that the semantic package names), and a copy of LuceneSearchEngine.kt changed by harness/bm25-knob.patch (for
+# Bm25.kt; the other programs never set the knob, so they search as the app does).
 #
 #   build.sh OUT_DIR
 #   PARDES=/path/to/Pardes build.sh OUT_DIR     # another checkout of Pardes than the submodule: a branch being measured
@@ -74,6 +74,14 @@ app="$repo/SeforimApp/src/jvmMain/kotlin/io/github/kdroidfilter/seforimapp"
 cp "$repo"/SeforimLibrary/search/src/jvmMain/kotlin/io/github/kdroidfilter/seforimlibrary/search/*.kt "$out/src/"
 cp "$app"/features/search/semantic/*.kt "$out/src/"
 cp "$app/framework/search/LongQuerySearchEngine.kt" "$app/framework/search/PardesLexicon.kt" "$app/core/coroutines/CoroutineUtils.kt" "$out/src/"
+# Pardes since its main of 2026-12-08 (the code Pardes for Android compiles as it is): the dictionary's own connection,
+# and the library's lines read through SQLDelight's driver. An earlier checkout has neither
+if [ -f "$app/framework/search/LexiconConnection.kt" ]; then
+    cp "$app/framework/search/LexiconConnection.kt" "$out/src/"
+    fetch app.cash.sqldelight runtime-jvm 2.3.2 "$out/jars"
+    fetch app.cash.sqldelight jdbc-driver 2.3.2 "$out/jars"
+    fetch app.cash.sqldelight sqlite-driver 2.3.2 "$out/jars"
+fi
 cp "$root/eval-100/harness/LoggerStub.kt" "$root/eval-100/harness/CategoryStub.kt" "$root/eval-100/harness/Eval.kt" "$out/src/"
 cp "$here"/harness/*.kt "$out/src/"
 # The checkout may have CRLF line endings, the patch has LF

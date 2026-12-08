@@ -1,7 +1,8 @@
 import io.github.kdroidfilter.seforimapp.features.search.semantic.EmbeddingProvider
 import io.github.kdroidfilter.seforimapp.features.search.semantic.HybridSearchEngine
 import io.github.kdroidfilter.seforimapp.features.search.semantic.IndependentSemanticSearch
-import io.github.kdroidfilter.seforimapp.features.search.semantic.LibraryLines
+// The whole package, for LibraryLines.beside: the companion's own until Pardes's main of 2026-12-08, an extension since
+import io.github.kdroidfilter.seforimapp.features.search.semantic.*
 import io.github.kdroidfilter.seforimapp.features.search.semantic.OnnxEmbeddingProvider
 import io.github.kdroidfilter.seforimlibrary.search.LineHit
 import io.github.kdroidfilter.seforimlibrary.search.LuceneSearchEngine
