@@ -9,6 +9,11 @@ with stripNumber too, without a number in parentheses at a line's start.
 The vectors of one index for two models (joint_vectors.py) are checked with their query model of two parts
 (joint_model.py, format 2): the text embedded by each part as a document, the two vectors joined with the square roots
 of the weights and projected, as joint_vectors.py made them.
+
+Vectors with windows (embed_corpus.py --windows: embed-info.json's `windows`) hold, after the lines' rows, a row for
+each later window of a line longer than the model reads. The rows above are then drawn among the lines' own, and N / 10
+long lines are checked too: each must have a row for every window pardes_semantic/windows.py cuts it into, each row
+closest to a window of its own.
 """
 
 import json
@@ -24,6 +29,7 @@ from tokenizers import Tokenizer
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from embed_corpus import strip_number  # noqa: E402
 from pardes_semantic.clean import clean  # noqa: E402
+from pardes_semantic.windows import later_windows  # noqa: E402
 
 
 def document_model(folder: Path, spec: dict):
@@ -60,6 +66,43 @@ def document_embedder(model: Path):
     return embed
 
 
+def check_windows(ids: np.ndarray, vecs: np.ndarray, lines: int, stride: int, model: Path, text_of, embed,
+                  rng: random.Random, n: int) -> None:
+    """[n] of the long lines whose later windows are the rows from [lines] on: each line's rows against its windows,
+    cut and embedded again."""
+    spec = json.loads((model / "pardes-model.json").read_text(encoding="utf-8"))
+    if spec.get("format", 1) > 1:
+        sys.exit("Windows are cut by one model's tokenizer: a model of two parts has none")
+    tok = Tokenizer.from_file(str(model / spec["tokenizer"]))
+    prefix = spec["documentPrefix"]
+    room = spec["documentMaxTokens"] - tok.num_special_tokens_to_add(False)
+    if prefix:
+        room -= len(tok.encode(prefix, add_special_tokens=False).ids)
+    of_line: dict[int, list[int]] = {}
+    for r, line_id in enumerate(ids[lines:].tolist(), start=lines):
+        of_line.setdefault(line_id, []).append(r)
+    closest, start, wrong = [], [], []
+    for line_id in rng.sample(sorted(of_line), min(n, len(of_line))):
+        text = text_of(line_id)
+        e = tok.encode(text, add_special_tokens=False)
+        parts = [text[a:b] for a, b in later_windows(e.offsets, e.word_ids, room, stride)]
+        rows = vecs[of_line[line_id]].astype(np.float32)
+        rows /= np.linalg.norm(rows, axis=1, keepdims=True)
+        if len(parts) != len(rows):
+            wrong.append(f"line {line_id}: {len(rows)} rows for {len(parts)} windows")
+            continue
+        cosine = rows @ np.stack([embed(part) for part in parts]).T
+        if len(set(cosine.argmax(axis=1).tolist())) != len(parts):
+            wrong.append(f"line {line_id}: two rows are closest to the same window")
+        closest += cosine.max(axis=1).tolist()
+        start += (rows @ embed(text)).tolist()
+    print(f"{len(ids) - lines} windows of {len(of_line)} long lines, {min(n, len(of_line))} lines checked: cosine of a "
+          f"row to its window min {min(closest):.3f} mean {np.mean(closest):.3f}; to its line's start mean "
+          f"{np.mean(start):.3f}")
+    if wrong:
+        sys.exit("\n".join(wrong))
+
+
 def main() -> None:
     vec_dir, model_dir, db = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
     n = int(sys.argv[4]) if len(sys.argv) > 4 else 300
@@ -90,9 +133,12 @@ def main() -> None:
             lead.insert(0, t)
         return " ".join(lead + [text])
 
+    # A line's own row; the rows of the long lines' later windows come after them all
+    windows = info.get("windows") or {}
+    lines = count - windows.get("rows", 0)
     rng = random.Random(5812)
     same, shifted, short = [], [], 0
-    for r in rng.sample(range(count - 1), n):
+    for r in rng.sample(range(lines - 1), n):
         text = text_of(int(ids[r]))
         own = prep(con.execute("SELECT content FROM line WHERE id = ?", (int(ids[r]),)).fetchone()[0])
         short += merge > 0 and len(own.split()) <= merge
@@ -103,6 +149,8 @@ def main() -> None:
     print(f"{n} rows: cosine to their line min {min(same):.3f} mean {np.mean(same):.3f}; "
           f"to the next row's line mean {np.mean(shifted):.3f}"
           + (f"; short lines merged ({merge} words or fewer): {short} of the rows are short lines" if merge else ""))
+    if windows:
+        check_windows(ids, vecs, lines, windows["stride"], model_dir, text_of, embed, rng, max(1, n // 10))
 
 
 if __name__ == "__main__":

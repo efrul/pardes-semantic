@@ -30,6 +30,7 @@ jobs:
           python test_release_model.py
           python feedback/test_collect.py
           python test_save_work.py
+          python test_windows.py
 
       # package_pack.py compresses the pack with zstandard
       - name: The pack's test
@@ -37,8 +38,9 @@ jobs:
           python -m pip install --quiet "zstandard>=0.23"
           python test_package_pack.py
 
-      # A passage table is numpy arrays (pardes_semantic/passage_table.py)
-      - name: The passage table's test
+      # A passage table is numpy arrays (pardes_semantic/passage_table.py), and so are a projection's directions
+      - name: The passage table's and the projection's tests
         run: |
           python -m pip install --quiet "numpy>=2.0"
           python test_passage_table.py
+          python test_project_model.py

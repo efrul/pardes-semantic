@@ -8,9 +8,11 @@ score), as collection/pca_fuse.py does on the held-out tests.
 Writes <prefix>-a.json and <prefix>-b.json (each model alone, as pool_rank.py ranks it, but for ties between identical
 lines, whose vectors differ in their last bits from one embedding to the next: compare within these files),
 <prefix>.json (the fusion: half of each one's cosine, fuse_ranks.py --raw), <prefix>-pca384.json (the fusion's PCA:
-one index of 384 dimensions for both models, both run on the query) and <prefix>pca384.json (the second model's PCA to
-384, fused with the first: its index at 384 dimensions, without training). The PCA is fitted on other lines than the
-pool's: a held-out test's (collection/test_rank.py --vectors of the same two models), so no line it ranks fitted it.
+one index of 384 dimensions for both models, both run on the query), <prefix>pca384.json (the second model's PCA to
+384, fused with the first: its index at 384 dimensions, without training) and <prefix>-b-pca384.json (the second model
+alone at its PCA's 384 dimensions: one model in an index of today's size; give the same model twice to measure only
+that). The PCA is fitted on other lines than the pool's: a held-out test's (collection/test_rank.py --vectors of the
+same two models), so no line it ranks fitted it.
 """
 import argparse
 import json
@@ -56,6 +58,7 @@ def main() -> None:
         f"-pca{args.dim}": (unit(fused_d @ joint.T), unit(fused_q @ joint.T)),
         f"pca{args.dim}": (np.concatenate([da, db_p], axis=1) / np.sqrt(2),
                            np.concatenate([qa, qb_p], axis=1) / np.sqrt(2)),
+        f"-b-pca{args.dim}": (db_p, qb_p),
     }
     searches = json.loads(args.spec.read_text("utf-8"))["searches"]
     key_row = {str(k): i for i, k in enumerate(a["keys"])}

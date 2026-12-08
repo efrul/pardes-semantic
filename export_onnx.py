@@ -6,7 +6,9 @@ writes, in --out:
   model.int8.onnx        the int8 model (input_ids, attention_mask -> sentence_embedding [batch, 768], L2-normalised)
   tokenizer.json         the model's tokenizer, unchanged
   pardes-model.json      the manifest the app reads (dimension, prefixes, token limits, cleaner, checksums)
-  NOTICE.md              the CC BY 4.0 attribution that has to travel with the model
+  NOTICE.md              the credits and the licence that have to travel with the model
+  LICENSE-*.txt          of a model trained here (--source): the text of the licence the project releases it under
+                         (pardes_semantic/bases.py's OURS), and its base's where that asks for a copy (Apache 2.0)
   verify-report.json     how close the ONNX models are to PyTorch
 
 and fails (exit 1) if the int8 model drifts from PyTorch beyond the thresholds below.
@@ -25,7 +27,7 @@ import numpy as np
 import torch
 
 from pardes_semantic import model as m
-from pardes_semantic.bases import BASES, LICENSES, credit
+from pardes_semantic.bases import BASES, LICENSES, OURS, RELEASED, credit
 from pardes_semantic.clean import CLEANER_ID, clean
 from pardes_semantic.samples import EXTRA, PAIRS
 
@@ -243,10 +245,12 @@ def main() -> int:
         # A local model is the Dicta one fine-tuned and/or distilled on the library's links (train_model.py), or
         # another family's model fine-tuned on them, whose licence is its own: to check before any release
         "derived": args.source is not None,
-        "license": known["spdx"] if known else "the base model's own",
+        # A model trained here is released under the project's licence; a base converted as it is keeps its own
+        "license": (OURS["spdx"] if args.source else known["spdx"]) if known else "the base model's own",
         "attribution": (f"{credit(base)}; " if known else f"{base} by its authors, under its own licence; ")
                        + ("fine-tuned on the library's links, " if args.source else "")
-                       + "converted to ONNX and quantized to int8 by Pardes",
+                       + "converted to ONNX and quantized to int8 by Pardes"
+                       + (RELEASED if known and args.source else ""),
         "onnx": int8.name,
         "onnxSha256": sha256(int8),
         "tokenizer": "tokenizer.json",
@@ -262,10 +266,16 @@ def main() -> int:
         "cleaner": CLEANER_ID,
         "hybridDenseWeight": args.hybrid_dense_weight,
     }
+    if known and known["hebrew_only"]:
+        # A model of Hebrew alone (BEREL): alone in a pack, it has nothing for a query without a Hebrew letter, as it
+        # is left out of a joint model's query vector then (joint_model.py's hebrewOnly, a list by part there)
+        manifest["hebrewOnly"] = True
     (out / "pardes-model.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", "utf-8")
     shutil.copy(Path(__file__).parent / "NOTICE.md", out / "NOTICE.md")
     if known and known["copy"]:  # the licence's text, where it asks to travel with the model (Apache 2.0)
         shutil.copy(LICENSES / known["copy"], out / f"LICENSE-{known['copy']}")
+    if known and args.source:  # and the text of the licence the project releases its own models under
+        shutil.copy(LICENSES / OURS["copy"], out / f"LICENSE-{OURS['copy']}")
     (out / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
     if not args.keep_fp32:
         fp32.unlink()

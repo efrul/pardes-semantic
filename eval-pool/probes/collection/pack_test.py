@@ -2,8 +2,9 @@
 among the test's candidates (its -cands.json), here by the pack's int8 vectors of the lines and its int8 query model's
 vector of the question, as the app's dense side ranks them (eval-pool/pack_ranks.py's query_embedder: one part or two).
 The candidates the pack has no vector for (fewer than three words, short lines merged into the next) are left out, and
-the questions whose own line is one of them. Writes <test>-<name>.npz as test_rank.py does, so that
-test_rank.py --compare pairs two packs (of the same lines) question by question.
+the questions whose own line is one of them. A line a pack with windows holds several vectors for (embed_corpus.py
+--windows) is scored by the closest of them, or with --lines-only by its own. Writes <test>-<name>.npz as test_rank.py
+does, so that test_rank.py --compare pairs two packs (of the same lines) question by question.
 
     python eval-pool/probes/collection/pack_test.py --vectors build/kaggle-output/joint5/vectors-joint \
         --model build/model-joint5 --name pack6 [--test build/train/collection-pairs-test.jsonl]
@@ -19,7 +20,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent.parent)]
-from pack_ranks import app_embedder, query_embedder  # noqa: E402
+from pack_ranks import LineRows, app_embedder, query_embedder, unit_rows  # noqa: E402
 from test_rank import TEST, report, result  # noqa: E402
 
 
@@ -31,6 +32,8 @@ def main() -> None:
     ap.add_argument("--test", type=Path, default=TEST)
     ap.add_argument("--app-queries", type=Path, help="with --app-vectors: the queries the app's vectors are of")
     ap.add_argument("--app-vectors", type=Path, help="the app's search vectors (pack_ranks.py's app_embedder)")
+    ap.add_argument("--lines-only", action="store_true",
+                    help="a pack with windows: each line by its own row, not by the closest of its windows")
     args = ap.parse_args()
     test = [json.loads(line) for line in args.test.open(encoding="utf-8")]
     cands = np.array(json.loads(args.test.with_name(f"{args.test.stem}-cands.json").read_text()), dtype=np.int64)
@@ -38,14 +41,10 @@ def main() -> None:
     count, dim = (int(x) for x in (args.vectors / "meta.txt").read_text().split())
     ids = np.fromfile(args.vectors / "ids.i64", dtype="<i8")
     vecs = np.memmap(args.vectors / "vecs.i8", dtype=np.int8, mode="r", shape=(count, dim))
-    order = np.argsort(ids, kind="stable")
-    sorted_ids = ids[order]
-    pos = np.minimum(np.searchsorted(sorted_ids, cands), len(sorted_ids) - 1)
-    found = sorted_ids[pos] == cands
-    docs, rows = cands[found], order[pos[found]]
-    # Read in the file's order, then put back in the candidates'
-    M = vecs[np.sort(rows)].astype(np.float32)[np.argsort(np.argsort(rows))]
-    M /= np.linalg.norm(M, axis=1, keepdims=True)
+    # A line of several rows (a pack with windows, embed_corpus.py --windows) is scored by the closest of them
+    found, rows, starts = LineRows(ids, args.lines_only).of(cands)
+    docs = cands[found]
+    M = unit_rows(vecs, rows)
     where = {int(d): k for k, d in enumerate(docs)}
 
     test = [t for t in test if t["line"] in where]
@@ -54,7 +53,7 @@ def main() -> None:
     Q = np.stack([embed(t["anchor"]) for t in test]).astype(np.float32)
     print(f"{len(test)} questions embedded in {time.time() - t0:.0f} s", flush=True)
     # One product for every score, the question's own line's included (as test_rank.py)
-    score = M @ Q.T
+    score = np.maximum.reduceat(M @ Q.T, starts, axis=0)
     true = score[np.array([where[t["line"]] for t in test]), np.arange(len(test))]
     place = (score > true[None, :]).sum(0) + 1
     kinds = [t["type"] for t in test]

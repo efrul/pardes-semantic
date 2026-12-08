@@ -20,6 +20,7 @@
 | [`harness/Mine.kt`](harness/Mine.kt) | לכל שאילתה של זוגות האימון, 100 השורות הראשונות של הצד הסמנטי בכל הספרייה, וציון השורה הנכונה: מהן נכרות דוגמאות שליליות קשות ([`../mine_hard_negatives.py`](../mine_hard_negatives.py)) |
 | [`harness/Votes.kt`](harness/Votes.kt) | סימונים על השורות הראשונות של חיפוש: וקטור השאילתה מוזז לפיהם, והחיפוש רץ שוב במנועים של האפליקציה ([`../eval-pool/results-votes.md`](../eval-pool/results-votes.md)) |
 | [`harness/QueryVectors.kt`](harness/QueryVectors.kt) | הווקטורים של שאילתות כמו שהאפליקציה מחשבת אותם, לבדיקה של סף שנמצא במודל האימון |
+| [`harness/Weights.kt`](harness/Weights.kt) | העמוד של האפליקציה בכמה משקלים של הצד הסמנטי במעבר אחד: תיקיית ספרייה לכל משקל, זהות חוץ מ־`hybridDenseWeight` ([`../eval-real/results-dense-weight.md`](../eval-real/results-dense-weight.md)) |
 | [`build.sh`](build.sh) | בונה את כל אלה (וגם את [`Eval.kt`](../eval-100/harness/Eval.kt)) בלי Gradle |
 | [`history.py`](history.py) | מוציא את החיפושים מ־`user_settings.db` של זית ושל פרדס ל־`history.tsv` |
 | [`analyze.py`](analyze.py) | ממה בנויה הרשימה בכל היקף, ודוח של כל חיפוש (`--report`) |

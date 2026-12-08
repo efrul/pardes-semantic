@@ -11,6 +11,10 @@ A model of two parts (../joint_model.py, format 2: one index for two models) emb
 their normalized vectors with the square roots of its weights and projects them by its projection, as
 ../joint_vectors.py made the index; a part of Hebrew alone (hebrewOnly) gives zeros for a query without a Hebrew
 letter, as the app's JointEmbeddingProvider.
+
+A pack with windows (../embed_corpus.py --windows) holds several vectors for a line longer than the model reads: the
+line is ranked by the closest of them, as the app's search keeps a line's closest vector; --lines-only ranks it by its
+own row, the vector of its start, as a pack without windows would.
 """
 
 import argparse
@@ -69,6 +73,37 @@ def query_embedder(model: Path):
     return embed
 
 
+class LineRows:
+    """Where the lines' vectors are in a pack's rows ([ids]: each row's line). A line has one row, or with windows
+    (../embed_corpus.py --windows) its own and, after every line's own, one for each of its later windows: all of them
+    here, or with [lines_only] its own alone."""
+
+    def __init__(self, ids: np.ndarray, lines_only: bool = False):
+        # A stable sort: a line's own row stays the first of its rows
+        self.order = np.argsort(ids, kind="stable")
+        self.sorted = ids[self.order]
+        self.lines_only = lines_only
+
+    def of(self, lines: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Which of [lines] the pack has a vector for, the rows of those, line after line, and where each line's rows
+        start among them."""
+        first = np.searchsorted(self.sorted, lines, side="left")
+        end = np.searchsorted(self.sorted, lines, side="right")
+        found = end > first
+        first, end = first[found], end[found]
+        if self.lines_only:
+            end = first + 1
+        rows = self.order[np.concatenate([np.arange(a, b) for a, b in zip(first, end)])] if len(first) \
+            else np.zeros(0, dtype=np.int64)
+        return found, rows, np.concatenate([[0], np.cumsum(end - first)[:-1]]).astype(np.int64)
+
+
+def unit_rows(vecs: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """[vecs] at [rows] as unit float vectors: read in the file's order, then put back in [rows]'."""
+    v = vecs[np.sort(rows)].astype(np.float32)[np.argsort(np.argsort(rows))]
+    return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+
 def app_embedder(queries: Path, vectors: Path):
     """The query's vector as the app searched with it: search-order/harness/QueryVectors.kt's int8 search vectors
     (`<model> queries.txt vectors.txt search`) of the queries of [queries], a line each (a line break written as a
@@ -90,29 +125,28 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--app-queries", type=Path, help="with --app-vectors: the queries the app's vectors are of")
     ap.add_argument("--app-vectors", type=Path, help="the app's search vectors of --app-queries (app_embedder)")
+    ap.add_argument("--lines-only", action="store_true",
+                    help="a pack with windows: each line by its own row, not by the closest of its windows")
     args = ap.parse_args()
     searches = json.loads(args.spec.read_text("utf-8"))["searches"]
     count, dim = (int(x) for x in (args.vectors / "meta.txt").read_text().split())
     ids = np.fromfile(args.vectors / "ids.i64", dtype="<i8")
     vecs = np.memmap(args.vectors / "vecs.i8", dtype=np.int8, mode="r", shape=(count, dim))
-    order = np.argsort(ids, kind="stable")
-    sorted_ids = ids[order]
+    line_rows = LineRows(ids, args.lines_only)
 
     embed = app_embedder(args.app_queries, args.app_vectors) if args.app_vectors else query_embedder(args.model)
 
     ranks, total, missing = {}, 0, 0
     for s in searches:
         cands = np.array(list(dict.fromkeys(s["candidates"])), dtype=np.int64)
-        pos = np.minimum(np.searchsorted(sorted_ids, cands), len(sorted_ids) - 1)
-        found = sorted_ids[pos] == cands
+        found, rows, starts = line_rows.of(cands)
         total += len(cands)
         missing += int((~found).sum())
-        kept, rows = cands[found], order[pos[found]]
+        kept = cands[found]
         scores = np.zeros(0, dtype=np.float32)
         if len(kept):
-            # Read in the file's order, then put back in the candidates'
-            v = vecs[np.sort(rows)].astype(np.float32)[np.argsort(np.argsort(rows))]
-            scores = (v / np.linalg.norm(v, axis=1, keepdims=True)) @ embed(s["query"]).astype(np.float32)
+            # A line's score is its closest row's
+            scores = np.maximum.reduceat(unit_rows(vecs, rows) @ embed(s["query"]).astype(np.float32), starts)
         k = np.argsort(-scores, kind="stable")
         ranks[s["key"]] = {"ids": [int(kept[i]) for i in k], "scores": [round(float(scores[i]), 5) for i in k]}
     args.out.write_text(json.dumps(ranks) + "\n", "utf-8")

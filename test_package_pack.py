@@ -1,7 +1,7 @@
 """package_pack.py on small made-up models and an index: the files a pack holds, of a model of one part and of two
 (joint_model.py, format 2), the model's format in the manifest, the files checked against their pardes-model.json, a
-model's passage table beside it (highlight_table.py), the licence of every model the pack's model started from,
---verify, and the small update from an earlier pack (--update-from).
+model's passage table beside it (highlight_table.py), the licence the pack is released under and the licence of every
+model its model started from, --verify, and the small update from an earlier pack (--update-from).
 
     python test_package_pack.py      (or pytest)
 """
@@ -21,7 +21,7 @@ import zstandard
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package_pack as p  # noqa: E402
-from pardes_semantic.bases import BEREL, DICTA  # noqa: E402
+from pardes_semantic.bases import BEREL, DICTA, OURS  # noqa: E402
 
 LIBRARY = "v3-20261012193827"
 
@@ -37,7 +37,8 @@ def model(folder: Path, ident: str, base: str | None = None, dimension: int = 38
     (folder / "tokenizer.json").write_text("{}", "utf-8")
     (folder / "verify-report.json").write_text("{}", "utf-8")
     spec = {"format": 1, "id": ident, "onnx": "model.int8.onnx", "onnxSha256": sha(folder / "model.int8.onnx"),
-            "tokenizer": "tokenizer.json", "tokenizerSha256": sha(folder / "tokenizer.json"), "dimension": dimension}
+            "tokenizer": "tokenizer.json", "tokenizerSha256": sha(folder / "tokenizer.json"), "dimension": dimension,
+            "derived": True, "license": OURS["spdx"]}
     if base:
         spec["baseModel"] = base
     (folder / "pardes-model.json").write_text(json.dumps(spec), "utf-8")
@@ -51,7 +52,7 @@ def joint(folder: Path, second_base: str = BEREL) -> Path:
     (folder / "projection.f32").write_bytes(os.urandom(64))
     spec = {"format": 2, "id": "joint(tuned@aaaaaaa/pardes-clean-1+tuned@bbbbbbb/pardes-clean-1)@12345678",
             "parts": ["a", "b"], "projection": "projection.f32", "projectionSha256": sha(folder / "projection.f32"),
-            "dimension": 384}
+            "dimension": 384, "license": OURS["spdx"]}
     (folder / "pardes-model.json").write_text(json.dumps(spec), "utf-8")
     return folder
 
@@ -82,10 +83,13 @@ def test_a_model_of_one_part_is_packed_as_before():
     with tempfile.TemporaryDirectory() as t:
         manifest, names = packed(Path(t), model(Path(t) / "model", "tuned@abc1234/pardes-clean-1"), 5)
         assert names == ["pardes-model/pardes-model.json", "pardes-model/model.int8.onnx", "pardes-model/tokenizer.json",
-                         "pardes-model/NOTICE.md", "pardes.vec.lucene/_0.vec", "pardes.vec.lucene/segments_1"]
+                         "pardes-model/NOTICE.md", "pardes-model/LICENSE-CC-BY-NC-4.0.txt", "pardes.vec.lucene/_0.vec",
+                         "pardes.vec.lucene/segments_1"]
         assert (manifest["formatVersion"], manifest["pack"], manifest["modelFormat"]) == (1, 5, 1)
         assert (manifest["model"], manifest["library"], manifest["lines"]) == ("tuned@abc1234/pardes-clean-1", LIBRARY, 7)
         assert manifest["bases"] == [DICTA]
+        # What efrul/Pardes's semantic-model/release_notes.py writes the notes' licence by
+        assert manifest["license"] == "CC-BY-NC-4.0"
 
 
 def test_a_model_of_two_parts_is_packed_with_its_parts_its_projection_and_its_licence():
@@ -95,7 +99,8 @@ def test_a_model_of_two_parts_is_packed_with_its_parts_its_projection_and_its_li
                          "pardes-model/a/pardes-model.json", "pardes-model/a/model.int8.onnx",
                          "pardes-model/a/tokenizer.json", "pardes-model/b/pardes-model.json",
                          "pardes-model/b/model.int8.onnx", "pardes-model/b/tokenizer.json", "pardes-model/NOTICE.md",
-                         "pardes-model/LICENSE-Apache-2.0.txt", "pardes.vec.lucene/_0.vec", "pardes.vec.lucene/segments_1"]
+                         "pardes-model/LICENSE-CC-BY-NC-4.0.txt", "pardes-model/LICENSE-Apache-2.0.txt",
+                         "pardes.vec.lucene/_0.vec", "pardes.vec.lucene/segments_1"]
         # What efrul/Pardes's semantic-release.yml tags the pack by: semantic-f2-6-<library>
         assert (manifest["pack"], manifest["modelFormat"], manifest["dimension"]) == (6, 2, 384)
         assert manifest["model"].startswith("joint(")
@@ -165,6 +170,24 @@ def test_a_base_without_a_checked_licence_is_refused():
     with tempfile.TemporaryDirectory() as t:
         assert "someone/model has no checked licence" in refused(joint(Path(t) / "model", "someone/model"))
         assert "someone/model has no checked licence" in refused(model(Path(t) / "one", "tuned@abc/x", "someone/model"))
+
+
+def relicensed(folder: Path, **changes) -> Path:
+    """[folder]'s pardes-model.json with [changes]: a key given as None is taken out."""
+    spec = json.loads((folder / "pardes-model.json").read_text("utf-8")) | changes
+    (folder / "pardes-model.json").write_text(json.dumps({k: v for k, v in spec.items() if v is not None}), "utf-8")
+    return folder
+
+
+def test_a_model_exported_under_another_licence_is_refused_and_a_base_as_it_is_is_packed():
+    with tempfile.TemporaryDirectory() as t:
+        old = relicensed(model(Path(t) / "old", "tuned@abc1234/pardes-clean-1", BEREL), license="Apache-2.0")
+        assert "names the licence Apache-2.0, not CC-BY-NC-4.0" in refused(old)
+        assert "names the licence None, not CC-BY-NC-4.0" in refused(relicensed(joint(Path(t) / "joint"), license=None))
+        # Dicta's model converted as it is keeps Dicta's licence; the pack, with the project's index, is the project's
+        plain = relicensed(model(Path(t) / "model", "dicta@abc1234/pardes-clean-1"), derived=False, license="CC-BY-4.0")
+        manifest, names = packed(Path(t), plain, 9)
+        assert manifest["license"] == "CC-BY-NC-4.0" and "pardes-model/LICENSE-CC-BY-NC-4.0.txt" in names
 
 
 def installed(root: Path, source: Path, lucene: Path, number: int) -> Path:

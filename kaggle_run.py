@@ -19,6 +19,9 @@
     #   one of the two, as tune left it (BEREL: 12 layers, its own vocabulary), learning what the two give together
     python kaggle_run.py push embed --chosen student --release v3-20261012193827   # the library's vectors, its model
     #   (--short-merge 8 --strip-number: its lines as pack 3's index holds them)
+    #   (--as embedp --chosen tuned --from tune=berel2 --project build/berel2-p384: BEREL alone, its 768 dimensions
+    #   in an index of 384, by project_model.py's Dense)
+    #   (--windows 384: the long lines' later windows too, 384 tokens apart, each a row under its line's id)
     python kaggle_run.py push int8                 # those vectors as int8 (a quarter of the size), with the model
     python kaggle_run.py output int8               # -> VectorIndexBuilder --vectors .../vectors-int8
     python kaggle_run.py push tune --as tune2 --model-release student-695cbe2 --questions ... --negatives
@@ -172,6 +175,9 @@ elif STAGE == "tune":
     negatives = "--negatives" if OPTIONS.get("negatives") else ""
     negatives += " --row-negatives" if OPTIONS.get("row_negatives") else ""
     lr = f"--lr {OPTIONS['lr']}" if OPTIONS.get("lr") else ""
+    # A part of the rows, or more than one pass over them: the learning curve of eval-pool/results-material.md
+    lr += f" --share {OPTIONS['share']}" if OPTIONS.get("share") else ""
+    lr += f" --epochs {OPTIONS['epochs']}" if OPTIONS.get("epochs", 1.0) != 1.0 else ""
     sh(f"python train_model.py --source {start} --pairs {pairs} --limit {OPTIONS['links']} "
        f"{questions} --question-repeat {OPTIONS['repeat']} {more} {negatives} {lr} {MATRYOSHKA} --out {OUT}/tuned "
        f"--batch-size {OPTIONS['batch']} --mini-batch 16 --deadline {DEADLINE - OPTIONS.get('reserve', 45) * 60} --keep-checkpoints 1")
@@ -208,6 +214,19 @@ elif STAGE == "embed":
     chosen = OPTIONS["chosen"]
     stage_of = {"teacher": "train", "student": "distill", "tuned": "tune"}  # --from: a kernel run under another name
     source = None if chosen == "base" else find_input(stage_of[chosen], chosen)
+    if OPTIONS.get("project"):
+        # A model of more dimensions than the index holds (BEREL's 768), as one model in an index of today's size: its
+        # vectors' first principal directions as a Dense at its end (project_model.py), fitted and measured before the
+        # push. The Dense travels in the stage's dataset; the folder made here is that same model (--expect its id),
+        # and is kept: the vectors and the query model are this model's
+        projected = f"{OUT}/{OPTIONS['project']['name']}"
+        os.makedirs(f"{TMP}/dense", exist_ok=True)
+        sh(f"cp {find_data('dense-config.json')} {TMP}/dense/config.json && "
+           f"cp {find_data('dense-model.safetensors')} {TMP}/dense/model.safetensors && "
+           f"cp {find_data('projection-info.json')} {TMP}/projection-info.json")
+        sh(f"python project_model.py --source {source} --dense {TMP}/dense --expect '{OPTIONS['project']['id']}' "
+           f"--out {projected}")
+        source = projected
     src = f"--source {source}" if source else ""
     # The query model first: an export that fails its checks stops the stage in minutes, not after the embedding
     model_dir = f"{OUT}/model-{chosen}"
@@ -227,8 +246,11 @@ elif STAGE == "embed":
     # As the index of pack 3: short lines merged into the next, a line's number left out (eval-pool/results-run3.md)
     merge = f"--short-merge {OPTIONS['short_merge']}" if OPTIONS.get("short_merge") else ""
     strip = "--strip-number" if OPTIONS.get("strip_number") else ""
+    # A vector too for each later window of a line longer than the model reads (eval-pool/results-long-lines.md)
+    # They stop at the stage's --hours, and the vectors are then left without them: a row for each line
+    windows = f"--windows {OPTIONS['windows']} --deadline {DEADLINE}" if OPTIONS.get("windows") else ""
     sh(f"python embed_corpus.py --db {TMP}/library/seforim.db --backend torch --device cuda --dtype float16 {src} "
-       f"{merge} {strip} --out {OUT}/vectors")
+       f"{merge} {strip} {windows} --out {OUT}/vectors")
 elif STAGE == "pool":
     # The evaluations' searches, their candidates ranked by each model attached and the base one (eval-pool/README.md):
     # the release is the one the evaluations ran on, as the candidates are its line ids
@@ -444,14 +466,15 @@ def push(stage: str, opts: argparse.Namespace) -> None:
     name = opts.as_ or stage
     kernels = kernels_of(opts)
     options = {"hours": opts.hours, "reserve": opts.reserve, "pairs": opts.pairs, "batch": opts.batch, "texts": opts.texts, "distill_batch": opts.distill_batch,
-               "layers": opts.layers, "epochs": opts.epochs,
+               "layers": opts.layers, "epochs": opts.epochs, "share": opts.share,
                "chosen": opts.chosen, "weight": opts.weight, "release": opts.release, "links": opts.links,
                "repeat": opts.repeat, "teacher": opts.teacher, "models": opts.models,
                "rank": opts.rank, "model_release": opts.model_release,
                "rerank": opts.rerank, "rerank_top": opts.rerank_top, "rerank_base": opts.rerank_base,
                "rerank_only": opts.rerank_only,
                "short_merge": opts.short_merge if opts.short_merge is not None else 8 if stage == "patch" else 0,
-               "strip_number": opts.strip_number, "more": [f.name for f in opts.more] if stage in ("tune", "distill") else [],
+               "strip_number": opts.strip_number, "windows": opts.windows,
+               "more": [f.name for f in opts.more] if stage in ("tune", "distill") else [],
                "questions": [f.name for f in opts.questions], "negatives": opts.negatives, "row_negatives": opts.row_negatives,
                "start": opts.start, "start_hub": opts.start_hub,
                "lr": opts.lr, "matryoshka": opts.matryoshka, "kernels": kernels, "kernel": name,
@@ -485,6 +508,17 @@ def push(stage: str, opts: argparse.Namespace) -> None:
         if opts.teacher_embeddings:
             files["teacher-embeddings.npy"] = opts.teacher_embeddings
         datasets.append(upload(name, files, opts.dry_run))
+    if opts.project:
+        if stage != "embed" or opts.chosen == "base":
+            sys.exit("--project is embed's, for a model of this pipeline (--chosen teacher, student or tuned)")
+        # The Dense alone travels (1.2 MB), with the id of the model it makes: the kernel puts it at the end of the
+        # same model, from the chosen stage's output, and refuses another id
+        info = opts.project / "projection-info.json"
+        modules = json.loads((opts.project / "modules.json").read_text("utf-8"))
+        dense = opts.project / next(m["path"] for m in modules if m["type"].endswith(".Dense"))
+        datasets.append(upload(name, {"dense-config.json": dense / "config.json", "projection-info.json": info,
+                                      "dense-model.safetensors": dense / "model.safetensors"}, opts.dry_run))
+        options["project"] = {"name": opts.project.name, "id": json.loads(info.read_text("utf-8"))["model"]}
     if stage == "joint" and len((opts.joint or "").split(",")) != 2:
         sys.exit("joint needs --joint <embed kernel>,<embed kernel> (embed,embedb: tune14's vectors, then BEREL's)")
     if stage == "patch" and not (opts.model_release and opts.release):
@@ -626,9 +660,17 @@ def main() -> None:
     ap.add_argument("--layers", type=int, default=7,
                     help="distill: the student's layers (distill_model.py --layers; the app's students have 7)")
     ap.add_argument("--epochs", type=float, default=1.0,
-                    help="distill: passes over its texts (distill_model.py --epochs; the app's students had 1)")
+                    help="distill: passes over its texts (distill_model.py --epochs; the app's students had 1); tune: "
+                         "over its rows (train_model.py --epochs)")
+    ap.add_argument("--share", type=float,
+                    help="tune: train on this share of the links' pairs and of each file's rows (train_model.py "
+                         "--share: 0.5 is the learning curve's half)")
     ap.add_argument("--chosen", choices=("base", "teacher", "student", "tuned"), default="student",
                     help="embed: the model (tuned: tune's, or with --from tune=<name> a kernel run under that name)")
+    ap.add_argument("--project", type=Path,
+                    help="embed: project_model.py's folder of the chosen model (build/berel2-p384: BEREL's 768 "
+                         "dimensions as 384, one model in an index of today's size). Its Dense is put at the end of "
+                         "the chosen model in the kernel, and the folder is kept in the output under the same name")
     ap.add_argument("--model-release",
                     help="patch, pool: the release tag of a model here (its <tag>.zip), e.g. student-695cbe2; pool ranks "
                          "by it as \"student\"")
@@ -637,6 +679,9 @@ def main() -> None:
     ap.add_argument("--short-merge", type=int,
                     help="patch (8 when not given), embed: lines of this many words or fewer merged into the next "
                          "(embed_corpus.py)")
+    ap.add_argument("--windows", type=int, default=0,
+                    help="embed: a line longer than the model reads also gets a vector for each later window of it, this "
+                         "many tokens apart (embed_corpus.py --windows: 384), after the lines' own rows")
     ap.add_argument("--weight", type=float, default=3.0,
                     help="embed: the model's hybridDenseWeight (3: the fine-tuned model's best, BENCHMARK.md)")
     ap.add_argument("--release", help="embed: the SeforimLibrary release tag (default: the latest when the stage runs); "

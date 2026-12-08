@@ -23,6 +23,10 @@ import java.util.concurrent.atomic.AtomicInteger
 // A row of out.jsonl: {"id", "pos": the score of "line" (absent when the index holds no vector of it, a short line
 // merged into the next), "hits": [[lineId, score, bookId], ...]}, the scores Lucene's ((1 + cosine) / 2). The rows come
 // in the order they end, not the queries' order.
+
+// The vectors read of one line: more than the windows of the library's longest line
+private const val MAX_WINDOWS = 4096
+
 private class Keeping(
     private val model: OnnxEmbeddingProvider,
 ) : EmbeddingProvider {
@@ -46,19 +50,19 @@ fun main(args: Array<String>) {
     val reader = DirectoryReader.open(FSDirectory.open(vectorDir))
     val searcher = IndexSearcher(reader)
 
-    // A line's vector as the index holds it (a base book's line in vec_base, any other in vec)
-    fun vector(lineId: Long): ByteArray? {
-        for (sd in searcher.search(IntPoint.newExactQuery("line_id", lineId.toInt()), 2).scoreDocs) {
+    // A line's vectors as the index holds them (a base book's line in vec_base, any other in vec): one, or in an index
+    // with windows (embed_corpus.py --windows) a long line's own and one for each of its later windows
+    fun vectors(lineId: Long): List<ByteArray> =
+        searcher.search(IntPoint.newExactQuery("line_id", lineId.toInt()), MAX_WINDOWS).scoreDocs.mapNotNull { sd ->
             val leaf = reader.leaves()[ReaderUtil.subIndex(sd.doc, reader.leaves())]
             val local = sd.doc - leaf.docBase
-            for (field in listOf("vec", "vec_base")) {
-                val values = leaf.reader().getByteVectorValues(field) ?: continue
-                val docs = values.iterator()
-                if (docs.advance(local) == local) return values.vectorValue(docs.index()).copyOf()
+            listOf("vec", "vec_base").firstNotNullOfOrNull { field ->
+                leaf.reader().getByteVectorValues(field)?.let { values ->
+                    val docs = values.iterator()
+                    if (docs.advance(local) == local) values.vectorValue(docs.index()).copyOf() else null
+                }
             }
         }
-        return null
-    }
 
     val queries = File(args[1]).readLines().filter { it.isNotBlank() }.map { JSONObject(it) }
     val done = AtomicInteger()
@@ -74,7 +78,10 @@ fun main(args: Array<String>) {
                     val row = JSONObject().put("id", q.get("id"))
                     runCatching {
                         val hits = dense.search(q.getString("query"), k)
-                        vector(q.getLong("line"))?.let { row.put("pos", VectorSimilarityFunction.COSINE.compare(provider.last, it).toDouble()) }
+                        // The closest of the line's vectors, as the search keeps a line's closest
+                        vectors(q.getLong("line"))
+                            .maxOfOrNull { VectorSimilarityFunction.COSINE.compare(provider.last, it) }
+                            ?.let { row.put("pos", it.toDouble()) }
                         row.put("hits", JSONArray(hits.map { JSONArray().put(it.lineId).put(it.score.toDouble()).put(it.bookId) }))
                     }.onFailure { row.put("error", it.javaClass.simpleName) }
                     synchronized(out) {

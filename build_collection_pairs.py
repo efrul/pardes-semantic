@@ -19,13 +19,20 @@ PER_LINE queries, a query is used once.
 Nothing an evaluation measures is touched, as in build_chavruta_pairs.py: no line of the benchmark's books or of
 crfh1672/search-queries' tractates, none an evaluation judges or targets, nor linked to one or near one, none near a
 dev question's target, no copy of a held book's line; and with --hold, no line a pool's searches rank (the judged
-searches, the feedback). --test keeps that many pairs out, whole: their lines, the lines near them and their queries
-are not learnt from, and they are written beside --out (-test.jsonl) to measure a model on questions it did not see.
+searches, the feedback) and no query that is one of those searches word for word. --test keeps that many pairs out,
+whole: their lines, the lines near them and their queries are not learnt from, and they are written beside --out
+(-test.jsonl) to measure a model on questions it did not see.
 
 --avoid-texts: pair files of any kind (the links', the questions', Chavruta's: anchor, positive, negatives) whose texts
 no test pair may hold, its line nor its query, compared by their first words without points, accents and a line's
 number: a test clear of every line a training saw, whatever the file names it by (the encyclopedia's test, 2026-11-29,
 for measuring only: the user allowed no learning from that file).
+
+--take micropedia-headings=..,topics-headings=..: the same two files read by their headings (HEADINGS), not by their
+statements: the entry and the heading a statement stands under, the index entry of a responsum's topic. Such a query
+is four or five words in the median, as a reader's search is and as no other training query is (the questions' median
+is 9 words, the statements' 14: eval-pool/results-material.md), and a heading stands over several lines, so it is the
+query of PER_HEADING lines at most.
 """
 
 import argparse
@@ -53,6 +60,12 @@ FILES = {"qa": ("question", "TORAH-QA"), "topics": ("query", "TORAH-SHUT"),
          "micropedia": ("query", "TORAH-MICROPEDIA"), "encyclopedia": ("query", "TORAH-ET")}
 CONFIDENT = {"high", "exact", "strong"}
 MARKS = re.compile(r"[֑-ׇ]")
+# A heading as a query: the lines it may point at, its words, and what a reader does not type
+PER_HEADING = 6
+HEADING_WORDS = (2, 12)
+ASKED_ALONE = 5
+BRACKETS = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+PUNCTUATION = re.compile(r"[,.;:!?]| [-–—] ")
 
 
 def lines_at(con, ids):
@@ -77,6 +90,40 @@ def text_key(text: str, words: int = 30) -> str:
     return " ".join(plain(strip_number(clean(text or ""))).split()[:words])
 
 
+def tidy(heading: str) -> str:
+    """A heading as a reader would type it: no brackets, no punctuation, no list of other entries to see."""
+    heading = re.split(r"\. ?ראה גם", heading)[0]
+    return " ".join(PUNCTUATION.sub(" ", BRACKETS.sub(" ", heading)).split())
+
+
+def micropedia_heading(row: dict) -> str | None:
+    """The entry and the last heading a statement stands under (an entry שבת with הכנות לשבת > טעימת התבשילים over
+    the statement gives "שבת טעימת התבשילים"): four words in the median, as a reader's search. A statement right under
+    the entry's name has none: the name alone is too wide."""
+    sections = [tidy(x) for x in row.get("section") or [] if x and x.strip()]
+    if not sections:
+        return None
+    article = tidy(row.get("article") or "")
+    # A heading that names its entry already (קידוש > "מקום הקידוש") does not get it twice
+    return sections[-1] if article in sections[-1] else f"{article} {sections[-1]}"
+
+
+def topics_heading(row: dict) -> str | None:
+    """The index entry a responsum's topic stands under, "<subject> - <what is asked>": both, or what is asked alone
+    when it is a sentence of its own (ASKED_ALONE words or more)."""
+    heading = [x for x in row.get("heading") or [] if x and x.strip()]
+    if not heading:
+        return None
+    subject, _, asked = re.split(r"\. ?ראה גם", heading[-1])[0].partition(" - ")
+    asked = tidy(asked)
+    return asked if len(asked.split()) >= ASKED_ALONE else tidy(f"{subject} {asked}")
+
+
+# A file read again by its headings: the name --take gives it, the file, the heading of a row, the name its pairs carry
+HEADINGS = {"micropedia-headings": ("micropedia", micropedia_heading, "heading-micropedia"),
+            "topics-headings": ("topics", topics_heading, "heading-topics")}
+
+
 def texts_of(paths) -> set[str]:
     """The keys of every text the pair files [paths] hold: anchors, positives and negatives."""
     keys = set()
@@ -94,8 +141,9 @@ def texts_of(paths) -> set[str]:
 class Guard:
     """What an evaluation measures, which no pair may touch (build_chavruta_pairs.py's rules): a line of the benchmark's
     books or of crfh1672/search-queries' tractates, one an evaluation judges or targets, linked to one or near one, near
-    a dev question's target, a copy of a held book's line, a quote's source; with [hold], a line a pool's searches rank,
-    and with [hold_grades], a line a grades.tsv grades."""
+    a dev question's target, a copy of a held book's line, a quote's source; with [hold], a line a pool's searches rank
+    and a query that is one of its searches word for word (a heading can be: [searched]), and with [hold_grades], a
+    line a grades.tsv grades."""
 
     def __init__(self, con, hold=(), hold_grades=()):
         self.held_books, self.held_lines = benchmark_held(con)
@@ -109,10 +157,11 @@ class Guard:
         dev = {int(q["target_line"]) for q in read_tsv(HERE / "train-v2" / "questions.tsv") if q["batch"] in DEV_BATCHES}
         self.dev_linked, self.dev_near = neighbors(con, dev)
         self.quotes = [q for q in quotes if q]
-        self.ranked = set()
+        self.ranked, self.searched = set(), set()
         for path in hold:
             for s in json.loads(path.read_text("utf-8"))["searches"]:
                 self.ranked.update(s["candidates"])
+                self.searched.add(plain(clean(s["query"])))
         print(f"{len(self.held_books)} books held out, {len(self.linked)} lines judged or linked to one, "
               f"{len(self.ranked)} lines a pool ranks", file=sys.stderr)
 
@@ -183,10 +232,13 @@ def main() -> None:
 
     usable = {}                # file -> [(query, line id, book id, line index, passage)]
     why = Counter()
+    kinds = {name: (HEADINGS[name][2] if name in HEADINGS else FILES[name][1]) for name in take}
     for name in take:
-        field, _ = FILES[name]
+        stem, heading_of, _ = HEADINGS[name] if name in HEADINGS else (name, None, None)
+        field = None if heading_of else FILES[name][0]
+        low, high = HEADING_WORDS if heading_of else QUERY_WORDS
         rows = []
-        with (args.dir / f"{name}.jsonl").open(encoding="utf-8") as f:
+        with (args.dir / f"{stem}.jsonl").open(encoding="utf-8") as f:
             for raw in f:
                 d = json.loads(raw)
                 p = d.get("passage") if isinstance(d.get("passage"), dict) else {}
@@ -204,12 +256,15 @@ def main() -> None:
                                         (row[0], row[1] + best - first)).fetchone()
                     if other:
                         lid, row = other[0], line(other[0])
-                query = plain(clean(d.get(field) or ""))
-                if not QUERY_WORDS[0] <= len(query.split()) <= QUERY_WORDS[1]:
+                query = plain(clean((heading_of(d) if heading_of else d.get(field)) or ""))
+                if not low <= len(query.split()) <= high:
                     why["a query too short or too long"] += 1
                     continue
                 if query in kept_queries or lid in kept_lines or (row[0], row[1]) in kept_near:
                     why["kept for an earlier test"] += 1
+                    continue
+                if query in guard.searched:
+                    why["a search of an evaluation"] += 1
                     continue
                 reason = guard.left_out(lid, row)
                 if reason:
@@ -236,24 +291,29 @@ def main() -> None:
                 or (book, index) in learnt_near or read):
             continue
         quota[name] -= 1
-        test.append({"anchor": query, "line": lid, "type": FILES[name][1]})
+        test.append({"anchor": query, "line": lid, "type": kinds[name]})
         test_queries.add(query)
         test_lines.add(lid)
         test_near |= {(book, index + d) for d in range(-NEAR, NEAR + 1)}
 
-    pairs, used = [], set()
+    pairs, used = [], Counter()
     for name, rows in usable.items():
+        per_query = PER_HEADING if name in HEADINGS else 1   # a heading stands over several lines, a question over one
         by_line = defaultdict(list)
         for query, lid, book, index, passage, _ in rows:
-            if query in test_queries or query in used or (book, index) in test_near:
+            if query in test_queries or used[query] >= per_query or (book, index) in test_near:
                 continue
-            by_line[lid].append((query, passage))
+            if name not in HEADINGS or (query, passage) not in by_line[lid]:   # a heading's statements share a line
+                by_line[lid].append((query, passage))
         got = []
-        for lid in sorted(by_line):
+        lines = sorted(by_line)
+        if name in HEADINGS:   # not by line id: a heading's first lines would all be of the first books
+            rng.shuffle(lines)
+        for lid in lines:
             for query, passage in rng.sample(by_line[lid], min(PER_LINE, len(by_line[lid]))):
-                if query not in used:
-                    used.add(query)
-                    got.append({"anchor": query, "positive": passage, "type": FILES[name][1], "line": lid})
+                if used[query] < per_query:
+                    used[query] += 1
+                    got.append({"anchor": query, "positive": passage, "type": kinds[name], "line": lid})
         rng.shuffle(got)
         pairs += got[:take[name]]
         print(f"{name}: {len(by_line)} lines, {len(got)} pairs, {min(len(got), take[name])} taken", file=sys.stderr)

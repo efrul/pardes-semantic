@@ -204,7 +204,8 @@ def cmd_train(args) -> None:
         sys.exit(f"{args.dir} holds the vectors of another model than {model.spec['id']}")
     passages, targets, line_of = training_set(args.dir)
     targets = torch.from_numpy(targets.astype(np.float32))
-    vocabulary = model.tokenizer.get_vocab_size()
+    # By the largest id, not the count of pieces: BEREL's vocabulary skips two ids (the same piece twice in its list)
+    vocabulary = max(model.tokenizer.get_vocab().values()) + 1
     # Every passage's pieces in one array, each passage a slice of it: 12 million of them as lists would not fit
     sizes, chunks = [], []
     for at in range(0, len(passages), CHUNK):

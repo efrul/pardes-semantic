@@ -290,6 +290,39 @@ lines, 4,817,891 lines.
   - 14 ms on average for a real search over all books, 3 ms over the base books, 19 ms for 40 words;
   - every search gave its 150 lines.
 
+## 10. The whole library with berel3-p384: pack 8 (2026-12-07)
+
+`berel3-p384` (`berel3-p384@15dba3d/pardes-clean-1`: Dicta's BEREL 3.0 fine-tuned on `tune14`'s material in two passes,
+with the feedback of 2026-12-05, and a projection to 384 dimensions as the model's last layer,
+[`eval-pool/results-single.md`](eval-pool/results-single.md)) over pack 3's lines, 4,817,891 lines. One model for every
+query, in an index the size of pack 5's. It is the first pack under CC BY-NC 4.0.
+
+- `push embed --chosen tuned --from tune=berel3 --project build/berel3-p384 --short-merge 8 --strip-number --windows 384`:
+  213 min (132 of them embedding the lines, 39 the long lines' windows); `push int8`: 2 min, 1.97 GB with the windows,
+  1.85 GB for the lines alone (`quantize_vectors.py --lines-only`). The int8 query model has no node left in fp32: cosine
+  to PyTorch min 0.983, mean 0.991, 185 MB, 8.1 ms a query.
+- The old benchmark of this file, dense hit@10: 0.920 for the concepts and 0.710 for the sources, against pack 5's
+  0.907 and 0.627.
+- `VectorIndexBuilder` here (4 CPUs, `-Xmx8g`): 70 min, 2.1 GB, one segment, from the lines' vectors alone. The long
+  lines' windows were measured and left out of this pack, by a rule fixed before the vectors came
+  ([`eval-pool/results-long-lines.md`](eval-pool/results-long-lines.md), section 6).
+- `check_vectors.py`, 2,000 rows: cosine min 0.979, mean 0.993 (0.306 against the next row's line).
+- `eval-pool/pack_ranks.py`, the graded real searches ([`eval-pool/results-single.md`](eval-pool/results-single.md),
+  section 7):
+  - within the noise of `berel3-p384` in PyTorch (first good 818 against 816 of 1,260);
+  - against pack 5, above the noise (first good 637 against 556 of 1,039; NDCG@10 0.790 against 0.731);
+  - against pack 6, the two models in one index, within the noise in first good (637 against 631) and above it in
+    NDCG@10 (0.790 against 0.766). In the three clean tests pack 6 is still ahead in first place.
+- `IndexCheck.kt` (built from Pardes's `claude/wizardly-planck-2rdg4q` of 2026-12-07) and `check_index.py`, the 455
+  queries of section 7 (`check_index_queries.py`):
+  - the app's query vectors against Python's: cosine min 0.9871, mean 0.9959. The app runs ONNX Runtime 1.17 and Python
+    here 1.31, and BEREL's int8 vectors differ more between them than `tune14`'s did. The graded searches ranked with
+    the app's own query vectors stay within the noise (first good 821);
+  - the exact first ten that the app's dense search finds, by score: 0.973 for the real searches over all books, 0.985
+    for eval-100's, 0.993 for 40 words of a random line, 0.992 to 0.995 over the base books;
+  - 12 ms on average for a real search over all books, 2 ms over the base books, 18 ms for 40 words;
+  - every search gave its 150 lines.
+
 ## Speed and size of the query model (4-core cloud CPU, one short query)
 
 | model | layers | dimensions | int8 ONNX | query |

@@ -5,8 +5,9 @@ size but a strictly smaller last one, and `<name>.tar.zst.manifest.json` (format
 each file's). The manifest also says what the pack holds: its number, the model's id, dimension and format
 (modelFormat, pardes-model.json's: efrul/Pardes's semantic-release.yml tags a pack past format 1 so that the apps from
 before that format do not take it), the models it started from (bases, by their names on the Hub: the release's notes
-credit each), whether the model brings a passage table (passageTable), the library release the index was built on, and
-its lines.
+credit each), the licence it is released under (license; a pack from before 2026-12-07 names none: it was released
+under its bases', and is offered under the project's too since 2026-12-08, in its release's notes), whether the model
+brings a passage table (passageTable), the library release the index was built on, and its lines.
 
     python package_pack.py --model build/model-student --index pardes.vec.lucene --library v3-20261012193827 \
         --pack 2 --out build/pack
@@ -25,7 +26,10 @@ The archive holds pardes-model/ (pardes-model.json, the ONNX model, tokenizer.js
 pardes.vec.lucene/ (without its write.lock), as they go next to seforim.db. Of a model of two parts (joint_model.py,
 format 2), pardes-model/ holds its pardes-model.json, its projection, each part's three files in the part's folder,
 NOTICE.md from here, and the text of every licence that asks to travel with the model (LICENSE-*, licenses/ here). The
-notice has to credit every model the pack's model started from. A model that has a passage table (highlight_table.py:
+notice has to credit every model the pack's model started from. The pack is released under the project's own licence
+(pardes_semantic/bases.py's OURS, CC BY-NC 4.0 since 2026-12-07): the manifest names it (license), its text is in
+pardes-model/ of every pack, and a model whose pardes-model.json names another, one exported before that date, is
+refused. A model that has a passage table (highlight_table.py:
 meaning highlights without a run of the model) brings it too, beside its three files. The bundle is written as a stream (tar,
 zstd, then the parts), so it never needs room for itself twice; --verify unpacks it as a stream too, checking every part
 against the manifest and every file against its source.
@@ -42,7 +46,7 @@ from pathlib import Path
 import zstandard
 
 from pardes_semantic import passage_table
-from pardes_semantic.bases import BASES, DICTA, LICENSES
+from pardes_semantic.bases import BASES, DICTA, LICENSES, OURS
 
 HERE = Path(__file__).resolve().parent
 NAME = "pardes-semantic.tar.zst"
@@ -89,8 +93,8 @@ def model_files(folder: Path, name: str) -> tuple[list[tuple[str, Path]], str]:
 
 def members(model: Path, index: Path) -> list[tuple[str, Path]]:
     """The archive's files (their name in it, the local file): the model's, checked against its pardes-model.json (of a
-    model of two parts, each part's and the projection), the notice, which has to credit every base, each base's
-    licence text when it asks for one, and the index's."""
+    model of two parts, each part's and the projection), the notice, which has to credit every base, the text of the
+    licence the pack is released under, each base's licence text when it asks for one, and the index's."""
     return described(model, index)[0]
 
 
@@ -110,8 +114,13 @@ def described(model: Path, index: Path) -> tuple[list[tuple[str, Path]], list[st
             part_files, base = model_files(model / part, f"pardes-model/{part}")
             files += part_files
             bases.append(base)
+    # A base converted as it is keeps its own licence; the vectors and the index are the project's all the same
+    if spec.get("derived") is not False and spec.get("license") != OURS["spdx"]:
+        sys.exit(f"pardes-model.json names the licence {spec.get('license')}, not {OURS['spdx']}: a model exported "
+                 "before 2026-12-07. Export it again (export_onnx.py, joint_model.py)")
     notice = (HERE / "NOTICE.md").read_text("utf-8")
     files.append(("pardes-model/NOTICE.md", HERE / "NOTICE.md"))
+    files.append((f"pardes-model/LICENSE-{OURS['copy']}", LICENSES / OURS["copy"]))
     for base in dict.fromkeys(bases):
         if base not in BASES:
             sys.exit(f"{base} has no checked licence: TRAINING_PLAN.md, NOTICE.md and pardes_semantic/bases.py")
@@ -321,7 +330,8 @@ def package(args) -> None:
     size = sum(p["size"] for p in listed)
     manifest = {"formatVersion": 1, "file": NAME, "size": size, "sha256": whole.hexdigest(), "parts": listed,
                 "pack": args.pack, "model": spec["id"], "dimension": spec["dimension"],
-                "modelFormat": spec.get("format", 1), "bases": bases, "library": args.library, "lines": args.lines}
+                "modelFormat": spec.get("format", 1), "bases": bases, "license": OURS["spdx"],
+                "library": args.library, "lines": args.lines}
     # A pack whose model brings a passage table says so: the release's notes tell what it gives
     if any(name.endswith("/" + passage_table.FILE_NAME) for name, _ in files):
         manifest["passageTable"] = True

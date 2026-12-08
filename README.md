@@ -21,7 +21,12 @@
   `git -C pardes submodule update --init SeforimLibrary`. לא `--recursive`: מהתת־מודולים של פרדס צריך רק את SeforimLibrary.
 - **רישיון:**
   - הקוד הוא חלק מפרדס ומופץ באותו רישיון: GNU AGPL v3 עם תנאי הייחוס הנוסף של זית (§7ב), ב־[LICENSE](LICENSE).
-  - המודלים נגזרים מהמודל של דיקטה ומופצים לפי CC BY 4.0, ב־[NOTICE.md](NOTICE.md). דיקטה אינם קשורים לפרדס.
+  - מה שיוצא מכאן (המודלים המאומנים, טבלאות הקטעים, הווקטורים, האינדקס והחבילות) מופץ מ־7.12.2026 לפי
+    [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): לכל שימוש שאינו מסחרי, עם קרדיט. בהחלטה
+    מ־8.12.2026 גם מה שהופץ לפני כן מוצע מכאן לפי אותו רישיון; מי שקיבל עותק לפי הרישיון הקודם מחזיק בו לפיו.
+    הפרטים ב־[NOTICE.md](NOTICE.md).
+  - המודלים נגזרים מהמודלים של דיקטה, neodictabert-bilingual-embed‏ (CC BY 4.0) ו־BEREL_3.0‏ (Apache 2.0), והקרדיט להם
+    ב־[NOTICE.md](NOTICE.md). דיקטה אינם קשורים לפרדס.
 
 פרדס מבוסס על **זית מאת אליהו גמבש** ואינו מטעמו: הוא לא יצר אותו, אינו אחראי לו ואינו נותן לו תמיכה. שום דבר כאן אינו
 בא מהחיפוש הסמנטי של זית או מהמודל שלו.
@@ -44,12 +49,13 @@ package or its model.
 | Save (after every step) | `save_work.py <files> -m "what"` | anywhere | the working files no repository holds, in the private dataset `pardes-semantic-work` |
 | Fine-tune (optional) | `train_model.py --pairs … --out build/teacher` | GPU | sentence-transformers model |
 | Distill (optional) | `distill_model.py --teacher build/teacher --pairs … --out build/student` | GPU | 7 layers, 384 dims |
+| Fewer dimensions (optional) | `project_model.py --source build/tuned --db … --short-merge 8 --strip-number --fit 40000 --out build/tuned-p384` | CPU, an hour | the model with a Dense at its end: its vectors' first 384 principal directions, fitted on the library's own lines (BEREL's 768 dimensions in an index of today's size). Exported and embedded as any model; on Kaggle, `push embed --project build/tuned-p384` |
 | Export | `export_onnx.py [--source build/student] --out build/model` | CPU | `model.int8.onnx`, `tokenizer.json`, `pardes-model.json` |
 | Passage table (optional) | `highlight_table.py passages --model build/model --lines 100000`, `train`, `export --model build/model`, then `measure` and `fixtures` (of a model of two parts, its first part's folder) | CPU, an hour | `passage-table.bin` beside the model, named in its `pardes-model.json` (`passageTable`: its sha256, and the rule's `gap` and `top`): with it the app highlights the passage closest in meaning at once, and its model reads a third of the passages ([`eval-pool/results-static-highlights.md`](eval-pool/results-static-highlights.md)) |
-| Embed | `embed_corpus.py --db … --backend torch --device cuda --dtype float16 [--source …] --out build/vectors` | GPU | `ids.i64`, `vecs.f32`, `meta.txt` |
-| int8 (optional) | `quantize_vectors.py --vectors build/vectors --out build/vectors-int8` | CPU | `vecs.i8`: the same vectors as the index stores them, a quarter of the size |
+| Embed | `embed_corpus.py --db … --backend torch --device cuda --dtype float16 [--source …] --out build/vectors` | GPU | `ids.i64`, `vecs.f32`, `meta.txt`. With `--windows 384`, a line longer than the 512 tokens the model reads also gets a row for each later window of it, 384 tokens apart, under its own line id and after every line's own row ([`eval-pool/results-long-lines.md`](eval-pool/results-long-lines.md)): the index then holds several vectors for it, and the app's search keeps the closest. On Kaggle, `push embed --windows 384` |
+| int8 (optional) | `quantize_vectors.py --vectors build/vectors --out build/vectors-int8` | CPU | `vecs.i8`: the same vectors as the index stores them, a quarter of the size. With `--lines-only`, without the windows' rows (and from vectors that are int8 already): what an index without windows is built from |
 | Index | `./gradlew :SeforimApp:buildVectorIndex -Pvectors=build/vectors -Pdb=… -Pout=…/pardes.vec.lucene` | CPU | `pardes.vec.lucene` |
-| Check the vectors | `check_vectors.py build/vectors-int8 build/model seforim.db` | CPU | 300 rows against their lines embedded again |
+| Check the vectors | `check_vectors.py build/vectors-int8 build/model seforim.db` | CPU | 300 rows against their lines embedded again, and 30 long lines' windows against their rows when the vectors hold windows |
 | Check the index | `eval-100/harness/IndexCheck.kt seforim.db queries.tsv check.jsonl`, then `check_index.py check.jsonl …/pardes-model` | CPU | the app's query vectors against Python's, the graph's first ten against an exact search, the search's time |
 | Pack | `package_pack.py --model build/model --index …/pardes.vec.lucene --library v3-… --pack N --out build/pack`, then `--verify build/pack` | CPU | `pardes-semantic.tar.zst` (or its `.partNN`) and its manifest, SeforimLibrary's bundle format: efrul/Pardes's `semantic-release.yml` publishes it (its [docs/SEMANTIC_PLAN.md](https://github.com/efrul/Pardes/blob/main/docs/SEMANTIC_PLAN.md)), titled and described by its `semantic-model/release_notes.py` (`semantic-notes.yml` writes them again on a pack already released). With `--update-from <an earlier pack, unpacked as installed>`, also `pardes-semantic.update-from-<N>.tar.zst`, listed in the manifest: the model's files that pack lacks or holds otherwise, when the index is the same file for file. An app that holds pack N downloads it in place of the bundle (pack 7 from pack 6: 16 MB of 1.93 GB); with `--verify`, it is added to a pack already packed |
 | Measure | `embed_corpus.py --corpus build/eval/corpus.jsonl --model build/model …` then `evaluate.py` | CPU | `report.md` |
@@ -64,6 +70,8 @@ Until 2026-11-05 this was the `semantic-model/` folder of Pardes's repository, w
 The workflows:
 - `.github/workflows/model.yml` runs the export and the benchmark of the Dicta model on a CPU runner.
 - `models.yml` publishes a trained model from its Kaggle stage as a release ([below](#the-models)).
+- `model-licence.yml` issues a model released before 2026-12-07 again under CC BY-NC 4.0: the same weights, with a new
+  notice, model card and licence text, and its notes written again (`release_model.py --reissue`).
 - `tests.yml` runs the tests on every push.
 
 ## In the app
@@ -189,7 +197,13 @@ is not responsible for it and does not support it.
 
 Powered by the technologies that drive Zayit — https://zayitapp.com/
 
-The model and anything derived from it (the fine-tuned and distilled models, the vectors) carry Dicta's CC BY 4.0: ship
-[NOTICE.md](NOTICE.md) with them and keep the attribution in the app. The models learned from the library's own texts
+What is made here and released from 2026-12-07 on (the fine-tuned and distilled models, their passage tables, the
+vectors, the index and the packs) is under CC BY-NC 4.0, for no commercial use: `OURS` in
+[pardes_semantic/bases.py](pardes_semantic/bases.py), and the text in
+[licenses/CC-BY-NC-4.0.txt](licenses/CC-BY-NC-4.0.txt). What was released before that date, under CC BY 4.0 or
+Apache 2.0, is offered under CC BY-NC 4.0 too since the decision of 2026-12-08; a copy received under the earlier
+licence keeps it. The models are derived from Dicta's, neodictabert-bilingual-embed (CC BY 4.0) and BEREL_3.0
+(Apache 2.0): ship [NOTICE.md](NOTICE.md) and the licences' texts with them, and keep the attribution in the app. The
+models learned from the library's own texts
 (SeforimLibrary's, from Sefaria and Otzaria), whose licences are their sources'; the Bavli's text in the library, for
 one, is CC BY-NC ([TRAINING_PLAN.md](TRAINING_PLAN.md), רישוי).
