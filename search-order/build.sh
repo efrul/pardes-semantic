@@ -3,7 +3,7 @@
 # search sources, the app's semantic package, LongQuerySearchEngine, PardesLexicon (with its LexiconConnection, where
 # the checkout has one) and CoroutineUtils, eval-100's LoggerStub and CategoryStub (the one type of SeforimLibrary's
 # core that the semantic package names), and a copy of LuceneSearchEngine.kt changed by harness/bm25-knob.patch (for
-# Bm25.kt; the other programs never set the knob, so they search as the app does).
+# Bm25.kt; the other programs never set the knob, so they search as the app does), and the page of Compare.kt.
 #
 #   build.sh OUT_DIR
 #   PARDES=/path/to/Pardes build.sh OUT_DIR     # another checkout of Pardes than the submodule: a branch being measured
@@ -91,5 +91,7 @@ sed 's/\r$//' "$here/harness/bm25-knob.patch" | patch -s -d "$out/src" -p1
 cp_of() { local list=""; for j in "$1"/*.jar; do list="$list$(native "$j")$sep"; done; printf '%s' "${list%"$sep"}"; }
 "$JAVA" -Xmx2g -cp "$(cp_of "$out/kotlinc")" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -nowarn \
     -jvm-target 21 -cp "$(cp_of "$out/jars")" -d "$(native "$out/classes")" "$(native "$out/src")"
+# The page Compare.kt serves, beside the classes, where it reads it
+cp "$here"/harness/*.html "$out/classes/"
 printf '%s%s%s' "$(native "$out/classes")" "$sep" "$(cp_of "$out/jars")" > "$out/classpath.txt"
 echo "built: $out/classes; classpath in $out/classpath.txt"

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>השוואת מודלים · פרדס</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #fff; --ink: #1d1d1b; --muted: #6d6a63; --rule: #e4e1da;
+    --accent: #2e6b5a; --words: #9a5b00; --meaning: #1d5aa6; --both: #6a4aa0; --same: #fff2bf; --mark: #ffe38a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", "Noto Sans Hebrew", Arial, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--rule); padding: 10px 16px 8px; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #q { flex: 1 1 340px; font-size: 18px; padding: 6px 10px; border: 1px solid #c9c5bc; border-radius: 6px; }
+  select, button { font: inherit; padding: 6px 8px; border: 1px solid #c9c5bc; border-radius: 6px; background: #fff; }
+  button { background: var(--accent); color: #fff; border-color: var(--accent); padding: 6px 18px; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: progress; }
+  label { white-space: nowrap; color: var(--muted); }
+  .info, .status { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .status { color: var(--ink); }
+  .legend { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .legend .tag { margin-inline-start: 6px; }
+  main { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(300px, 1fr); gap: 12px; padding: 12px 16px 24px; overflow-x: auto; align-items: start; }
+  .col { background: var(--card); border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
+  .col h2 { margin: 0; padding: 10px 12px 2px; font-size: 16px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .col h2 .kind { font-size: 12px; font-weight: normal; color: var(--muted); }
+  .meta { color: var(--muted); font-size: 12px; padding: 0 12px 8px; border-bottom: 1px solid var(--rule); }
+  .meta div { margin-top: 2px; }
+  .error { color: #a12; padding: 10px 12px; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { padding: 8px 12px; border-bottom: 1px solid var(--rule); }
+  li:last-child { border-bottom: 0; }
+  li.same { background: var(--same); }
+  li.only { box-shadow: inset -3px 0 0 var(--accent); }
+  .head { display: flex; gap: 6px; align-items: baseline; }
+  .rank { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.8em; }
+  .ref { font-weight: 600; }
+  .base { color: var(--muted); font-size: 11px; border: 1px solid var(--rule); border-radius: 8px; padding: 0 5px; }
+  .path { color: var(--muted); font-size: 12px; margin-inline-start: 2.3em; }
+  .text { margin: 3px 0 0 0; margin-inline-start: 2.3em; font: 16px/1.55 "Frank Ruehl CLM", "Taamey Frank CLM", "David", "Times New Roman", serif;
+          display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+  li.open .text { display: block; }
+  mark { background: var(--mark); color: inherit; padding: 0; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; margin-inline-start: 2.3em; font-size: 12px; }
+  .tag { border: 1px solid var(--rule); border-radius: 10px; padding: 0 7px; color: var(--muted); white-space: nowrap; }
+  .tag.words { color: var(--words); border-color: #e7cfa6; }
+  .tag.meaning { color: var(--meaning); border-color: #b9cdea; }
+  .tag.both { color: var(--both); border-color: #d2c4e6; }
+  .tag.only { color: var(--accent); border-color: #a9cfc3; }
+  .empty { color: var(--muted); padding: 16px 12px; }
+  #pick { flex: 1 1 340px; font-size: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <form id="form" autocomplete="off">
+    <input id="q" type="search" placeholder="מה לחפש? (Enter)" autofocus>
+    <select id="pick" hidden></select>
+    <select id="mode" title="מה כל מודל מראה">
+      <option value="page">עמוד התוצאות, כמו באפליקציה</option>
+      <option value="meaning">צד המשמעות לבדו</option>
+      <option value="both">שניהם, זה לצד זה</option>
+    </select>
+    <select id="scope" title="באילו ספרים">
+      <option value="auto">ההיקף שהאפליקציה בוחרת</option>
+      <option value="base">ספרי היסוד</option>
+      <option value="all">כל הספרים</option>
+    </select>
+    <select id="n" title="כמה שורות בכל עמודה">
+      <option>25</option><option>50</option><option>100</option><option>150</option>
+    </select>
+    <label><input id="words" type="checkbox"> גם החיפוש לפי המילים לבדו</label>
+    <button id="go">חפש</button>
+  </form>
+  <div class="info" id="info"></div>
+  <div class="legend">
+    בעמוד התוצאות, מאיפה השורה הגיעה:
+    <span class="tag words">מילים</span><span class="tag meaning">משמעות</span><span class="tag both">שניהם</span>
+    · <span class="tag">7 · 4</span> השורה במקום 4 בעמודה 7 · <span class="tag only">רק כאן</span> אין אותה בעמודה אחרת ·
+    מעבר עם העכבר מסמן את אותה שורה בכל העמודות, ולחיצה על הטקסט פותחת אותו כולו.
+  </div>
+  <div class="status" id="status"></div>
+</header>
+<main id="columns"></main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const STATIC = window.COMPARE_STATIC || null;
+const KIND = { page: "עמוד התוצאות", meaning: "משמעות בלבד", words: "מילים בלבד" };
+const FROM = { words: "מילים", meaning: "משמעות", both: "שניהם" };
+const SCOPE = { base: "ספרי היסוד", all: "כל הספרים" };
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+// The query's words in a text, with its nikud and te'amim between their letters
+function marker(query) {
+  const words = query.replace(/[^א-תA-Za-z0-9\s]/g, " ").split(/\s+/).filter(w => w.length > 1);
+  if (!words.length) return null;
+  const parts = words.sort((a, b) => b.length - a.length).map(w => [...w].join("[\\u0591-\\u05C7]*"));
+  return new RegExp("(" + parts.join("|") + ")", "gi");
+}
+
+function showInfo(info) {
+  if (!info) return;
+  const models = info.models.map(m =>
+    `${escapeHtml(m.name)}: <bdi dir="ltr">${escapeHtml(m.model)}</bdi>, ${m.dimension} ממדים, משקל ${m.weight}, ${Number(m.lines).toLocaleString("he")} וקטורים`
+  );
+  $("info").innerHTML = `הספרייה <bdi dir="ltr">${escapeHtml(info.library || "")}</bdi> · ${models.join(" · ")}`;
+}
+
+const SHORT = { page: "עמוד", meaning: "משמעות" };
+
+// A column's name, with what it shows when another column has the same name (a model's two columns)
+function titles(cols) {
+  const count = new Map();
+  cols.forEach(c => count.set(c.name, (count.get(c.name) || 0) + 1));
+  return c => c.kind === "words" ? "מילים" : count.get(c.name) > 1 ? `${c.name} ${SHORT[c.kind]}` : c.name;
+}
+
+function render(r) {
+  const cols = r.columns;
+  const columnTitle = titles(cols);
+  // Each line's places: {lineId: [{column, rank}]}
+  const where = new Map();
+  cols.forEach((c, ci) => (c.hits || []).forEach((h, i) => {
+    if (!where.has(h.id)) where.set(h.id, []);
+    where.get(h.id).push({ ci, rank: i + 1 });
+  }));
+  const re = marker(r.query);
+  const main = $("columns");
+  main.innerHTML = "";
+  cols.forEach((c, ci) => {
+    const el = document.createElement("section");
+    el.className = "col";
+    const hits = c.hits || [];
+    const ids = new Set(hits.map(h => h.id));
+    const shared = cols.map((o, oi) => {
+      if (oi === ci || !o.hits) return null;
+      const n = o.hits.filter(h => ids.has(h.id)).length;
+      return `${escapeHtml(columnTitle(o))}: ${n}`;
+    }).filter(Boolean);
+    let head = `<h2>${escapeHtml(c.kind === "words" ? "מילים" : c.name)} <span class="kind">${KIND[c.kind] || ""}</span></h2><div class="meta">`;
+    if (c.model) head += `<div><bdi dir="ltr">${escapeHtml(c.model)}</bdi></div>`;
+    head += `<div>${hits.length} שורות${c.total != null ? " מתוך " + Number(c.total).toLocaleString("he") : ""} · <bdi dir="ltr">${c.ms ?? "?"} ms</bdi></div>`;
+    if (shared.length) head += `<div>משותפות עם: ${shared.join(" · ")}</div>`;
+    head += `</div>`;
+    let body;
+    if (c.error) {
+      body = `<div class="error">${escapeHtml(c.error)}</div>`;
+    } else if (!hits.length) {
+      body = `<div class="empty">אין תוצאות</div>`;
+    } else {
+      body = "<ol>" + hits.map((h, i) => {
+        if (h.missing) return `<li data-id="${h.id}"><span class="rank">${i + 1}</span> שורה ${h.id} לא נמצאה בספרייה</li>`;
+        const others = (where.get(h.id) || []).filter(p => p.ci !== ci);
+        const tags = [];
+        if (h.from) tags.push(`<span class="tag ${h.from}">${FROM[h.from]}</span>`);
+        if (h.score != null) tags.push(`<span class="tag" title="הדמיון לשאילתה">${h.score.toFixed(3)}</span>`);
+        others.forEach(p => tags.push(`<span class="tag" title="${escapeHtml(KIND[cols[p.ci].kind] || "")}">${escapeHtml(columnTitle(cols[p.ci]))} · ${p.rank}</span>`));
+        if (!others.length && cols.length > 1) tags.push(`<span class="tag only">רק כאן</span>`);
+        let text = escapeHtml(h.text);
+        if (re) text = text.replace(re, "<mark>$1</mark>");
+        const ref = h.ref.startsWith(h.book) ? h.ref : `${h.book}, ${h.ref}`;
+        return `<li data-id="${h.id}" class="${!others.length && cols.length > 1 ? "only" : ""}">` +
+          `<div class="head"><span class="rank">${i + 1}</span><span class="ref">${escapeHtml(ref)}</span>${h.base && r.scope === "all" ? '<span class="base">ספר יסוד</span>' : ""}</div>` +
+          `<div class="path">${escapeHtml(h.path)}</div>` +
+          `<div class="text">${text}</div>` +
+          `<div class="tags">${tags.join("")}</div></li>`;
+      }).join("") + "</ol>";
+    }
+    el.innerHTML = head + body;
+    main.appendChild(el);
+  });
+  $("status").innerHTML = `${SCOPE[r.scope] || escapeHtml(r.scope)} · <bdi dir="ltr">${r.ms} ms</bdi> לכל העמודות יחד`;
+}
+
+// The same line marked in every column while the pointer is on it
+$("columns").addEventListener("mouseover", e => {
+  const li = e.target.closest("li[data-id]");
+  document.querySelectorAll("li.same").forEach(x => x.classList.remove("same"));
+  if (li) document.querySelectorAll(`li[data-id="${li.dataset.id}"]`).forEach(x => x.classList.add("same"));
+});
+$("columns").addEventListener("mouseleave", () => document.querySelectorAll("li.same").forEach(x => x.classList.remove("same")));
+$("columns").addEventListener("click", e => {
+  if (e.target.closest(".text")) e.target.closest("li").classList.toggle("open");
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); $("q").select(); }
+});
+
+function state() {
+  return { q: $("q").value.trim(), mode: $("mode").value, scope: $("scope").value, n: $("n").value, words: $("words").checked ? "1" : "0" };
+}
+
+async function run() {
+  const p = state();
+  if (!p.q) return;
+  history.replaceState(null, "", "#" + new URLSearchParams(p));
+  $("go").disabled = true;
+  $("status").textContent = "מחפש…";
+  try {
+    const res = await fetch("search?" + new URLSearchParams(p));
+    if (!res.ok) throw new Error(await res.text());
+    render(await res.json());
+  } catch (e) {
+    $("status").textContent = "שגיאה: " + e.message;
+  } finally {
+    $("go").disabled = false;
+  }
+}
+
+if (STATIC) {
+  // A page written by --batch: its results, a query at a time, without the server
+  showInfo(STATIC.info);
+  ["q", "mode", "scope", "n", "go"].forEach(id => $(id).hidden = true);
+  $("words").parentElement.hidden = true;
+  const pick = $("pick");
+  pick.hidden = false;
+  STATIC.results.forEach((r, i) => pick.add(new Option(`${i + 1}. ${r.query}`, i)));
+  pick.addEventListener("change", () => render(STATIC.results[pick.value]));
+  $("form").addEventListener("submit", e => e.preventDefault());
+  if (STATIC.results.length) render(STATIC.results[0]);
+} else {
+  $("form").addEventListener("submit", e => { e.preventDefault(); run(); });
+  fetch("info").then(r => r.json()).then(showInfo).catch(() => {});
+  const saved = new URLSearchParams(location.hash.slice(1));
+  if (saved.get("q")) {
+    $("q").value = saved.get("q");
+    ["mode", "scope", "n"].forEach(k => { if (saved.get(k)) $(k).value = saved.get(k); });
+    $("words").checked = saved.get("words") === "1";
+    run();
+  }
+}
+</script>
+</body>
+</html>
